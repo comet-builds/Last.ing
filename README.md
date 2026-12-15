@@ -6,7 +6,7 @@ A minimalist, responsive manual scrobbler for Last.fm.
 
 ## Features
 -   **Manual Track Scrobbling**: Easily scrobble individual tracks with custom timestamps.
--   **Batch Album Scrobbling**: Search for albums (powered by Deezer and MusicBrainz), verify tracklists, and scrobble entire albums at once with automatically calculated timestamps.
+-   **Batch Album Scrobbling**: Search for albums (powered by iTunes and MusicBrainz), verify tracklists, and scrobble entire albums at once with automatically calculated timestamps.
 -   **Microphone Scrobbling**: Identify and scrobble tracks playing around you using your device's microphone (powered by ACRCloud).
 -   **Reverse Proxy Scrobbling**: The `/api/2.0/` endpoint acts as a reverse proxy for scrobbling to Last.fm (for cases when it's not available directly).
 -   **Secure**: Uses Last.fm API authentication.

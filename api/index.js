@@ -12,9 +12,15 @@ const API_KEY = process.env.LASTFM_API_KEY;
 const SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
 const MUSICBRAINZ_API_ROOT = 'https://musicbrainz.org/ws/2/';
 const MUSICBRAINZ_USER_AGENT = 'Last.ing/1.0 ( https://github.com/comet-builds/Last.ing )';
-const DEEZER_API_ROOT = 'https://api.deezer.com';
-const ALLOWED_DEEZER_IMAGE_HOSTS = new Set(['cdn-images.dzcdn.net', 'e-cdns-images.dzcdn.net']);
-const DEEZER_ID_REGEX = /^\d{1,15}$/;
+const ITUNES_API_ROOT = 'https://itunes.apple.com';
+const ALLOWED_ITUNES_IMAGE_HOSTS = new Set([
+    'is1-ssl.mzstatic.com',
+    'is2-ssl.mzstatic.com',
+    'is3-ssl.mzstatic.com',
+    'is4-ssl.mzstatic.com',
+    'is5-ssl.mzstatic.com'
+]);
+const NUMERIC_ID_REGEX = /^\d{1,15}$/;
 const SESSION_KEY_COOKIE = 'lastfm_session_key';
 const USERNAME_COOKIE = 'lastfm_username';
 const SESSION_COOKIE_BASE_OPTIONS = {
@@ -292,8 +298,8 @@ const isValidUUID = (val) => {
     return typeof val === 'string' && UUID_REGEX.test(val);
 };
 
-const isValidDeezerId = (val) => {
-    return typeof val === 'string' && DEEZER_ID_REGEX.test(val);
+const isValidNumericId = (val) => {
+    return typeof val === 'string' && NUMERIC_ID_REGEX.test(val);
 };
 
 const LUCENE_ESCAPE_REGEX = /([+\-!(){}[\]^"~*?:/\\&|])/g;
@@ -302,142 +308,136 @@ const escapeLucene = (str) => {
     return str.replaceAll(LUCENE_ESCAPE_REGEX, String.raw`\$1`);
 };
 
-const sanitizeDeezerTerm = (str) => {
-    return str.replaceAll(/["\r\n]/g, ' ').trim();
-};
+const ITUNES_ARTWORK_SIZE_REGEX = /\d+x\d+bb/;
 
-const DEEZER_CANONICAL_IMAGE_HOST = 'e-cdns-images.dzcdn.net';
-
-const normalizeDeezerImageUrl = (url) => {
+const normalizeItunesArtworkUrl = (url) => {
     if (typeof url !== 'string' || !url) return null;
     try {
         const parsed = new URL(url);
-        if (parsed.protocol !== 'https:' || !ALLOWED_DEEZER_IMAGE_HOSTS.has(parsed.hostname)) {
+        if (parsed.protocol !== 'https:' || !ALLOWED_ITUNES_IMAGE_HOSTS.has(parsed.hostname)) {
             return null;
         }
-        parsed.hostname = DEEZER_CANONICAL_IMAGE_HOST;
         return parsed.href;
     } catch {
         return null;
     }
 };
 
-const buildDeezerImages = (albumObj) => {
-    const entries = [
-        ['small', albumObj?.cover_small],
-        ['medium', albumObj?.cover_medium],
-        ['large', albumObj?.cover_big],
-        ['extralarge', albumObj?.cover_xl]
+const buildItunesImages = (artworkUrl100) => {
+    const baseUrl = normalizeItunesArtworkUrl(artworkUrl100);
+    if (!baseUrl) return [];
+
+    if (!ITUNES_ARTWORK_SIZE_REGEX.test(baseUrl)) {
+        return [{ size: 'medium', '#text': baseUrl }];
+    }
+
+    const sizes = [
+        ['small', '100x100bb'],
+        ['medium', '300x300bb'],
+        ['large', '600x600bb'],
+        ['extralarge', '1000x1000bb']
     ];
 
-    const images = [];
-    for (const [size, rawUrl] of entries) {
-        const url = normalizeDeezerImageUrl(rawUrl);
-        if (url) {
-            images.push({ size, '#text': url });
-        }
-    }
-    return images;
+    return sizes.map(([size, dim]) => ({
+        size,
+        '#text': baseUrl.replace(ITUNES_ARTWORK_SIZE_REGEX, dim)
+    }));
 };
 
-const fetchDeezerJson = async (path, params = {}) => {
-    const url = new URL(path, DEEZER_API_ROOT);
-    const paramEntries = Object.entries(params);
-    if (paramEntries.length > 0) {
+const fetchItunesJson = async (path, params = {}) => {
+    const url = new URL(path, ITUNES_API_ROOT);
+    if (Object.keys(params).length > 0) {
         url.search = new URLSearchParams(params).toString();
     }
-
-    const data = await fetchJson(url);
-    if (data?.error) {
-        throw new Error(data.error.message || 'Deezer API error');
-    }
-
-    return data;
+    return await fetchJson(url);
 };
 
-const searchDeezerAlbums = async (query) => {
-    const data = await fetchDeezerJson('/search/album', { q: query, limit: '30' });
-    return toArray(data?.data)
-        .filter((item) => item?.title && item?.id)
+const searchItunesAlbums = async (query) => {
+    const data = await fetchItunesJson('/search', {
+        term: query,
+        entity: 'album',
+        media: 'music',
+        limit: '30'
+    });
+
+    const albums = toArray(data?.results)
+        .filter((item) => item?.collectionName && item?.collectionId)
         .map((item) => ({
-            name: item.title,
-            artist: item.artist?.name || '',
-            image: buildDeezerImages(item),
-            deezerId: String(item.id)
+            name: item.collectionName,
+            artist: item.artistName || '',
+            image: buildItunesImages(item.artworkUrl100),
+            albumId: String(item.collectionId)
         }));
+
+    return deduplicateAlbums(albums);
 };
 
-const fetchAllDeezerAlbumTracks = async (deezerId, initialTracksData, nbTracks) => {
-    const initialTracks = toArray(initialTracksData?.data);
-    if ((!nbTracks || initialTracks.length >= nbTracks) && !initialTracksData?.next) {
-        return initialTracks;
-    }
+const formatItunesAlbumInfo = (collection, tracks) => {
+    const sortedTracks = [...tracks].sort((a, b) => {
+        const discDiff = (a.discNumber || 1) - (b.discNumber || 1);
+        if (discDiff !== 0) return discDiff;
+        return (a.trackNumber || 0) - (b.trackNumber || 0);
+    });
 
-    try {
-        const page1 = await fetchDeezerJson(`/album/${deezerId}/tracks`, { limit: '100' });
-        let allTracks = toArray(page1?.data);
-        if (page1?.next) {
-            const page2 = await fetchDeezerJson(`/album/${deezerId}/tracks`, { index: '100', limit: '100' });
-            allTracks = allTracks.concat(toArray(page2?.data));
+    return {
+        album: {
+            name: collection.collectionName || '',
+            artist: collection.artistName || '',
+            image: buildItunesImages(collection.artworkUrl100),
+            albumId: String(collection.collectionId),
+            tracks: {
+                track: sortedTracks.map((t, index) => ({
+                    name: t.trackName,
+                    duration: Number.isFinite(t.trackTimeMillis) ? Math.round(t.trackTimeMillis / 1000) : 0,
+                    artist: { name: t.artistName || collection.artistName || '' },
+                    rank: index + 1
+                }))
+            }
         }
-        return allTracks.length > 0 ? allTracks : initialTracks;
-    } catch {
-        return initialTracks;
-    }
+    };
 };
 
-const formatDeezerAlbumInfo = (data, tracks) => ({
-    album: {
-        name: data.title || '',
-        artist: data.artist?.name || '',
-        image: buildDeezerImages(data),
-        deezerId: String(data.id),
-        tracks: {
-            track: tracks.map((t, index) => ({
-                name: t.title,
-                duration: Number.isFinite(t.duration) ? t.duration : 0,
-                artist: { name: t.artist?.name || data.artist?.name || '' },
-                rank: t.track_position || index + 1
-            }))
-        }
-    }
-});
-
-const getDeezerAlbumById = async (deezerId) => {
-    if (!isValidDeezerId(deezerId)) {
+const getItunesAlbumById = async (collectionId) => {
+    if (!isValidNumericId(collectionId)) {
         return null;
     }
 
-    const data = await fetchDeezerJson(`/album/${deezerId}`);
-    if (!data?.id) {
+    const data = await fetchItunesJson('/lookup', {
+        id: collectionId,
+        entity: 'song',
+        limit: '200'
+    });
+    const results = toArray(data?.results);
+    const collection = results.find((r) => r?.wrapperType === 'collection');
+    if (!collection) {
         return null;
     }
 
-    const tracks = await fetchAllDeezerAlbumTracks(deezerId, data.tracks, data.nb_tracks);
-    return formatDeezerAlbumInfo(data, tracks);
+    const tracks = results.filter((r) => r?.wrapperType === 'track' && (!r.kind || r.kind === 'song') && r.trackName);
+    return formatItunesAlbumInfo(collection, tracks);
 };
 
-const findBestDeezerAlbumMatch = (results, artist, album) => {
+const findBestItunesAlbumMatch = (results, artist, album) => {
     if (!results || results.length === 0) return null;
 
     const targetAlbum = album.trim().toLowerCase();
     const targetArtist = artist.trim().toLowerCase();
 
     const exactBoth = results.find(
-        (item) => item.title?.trim().toLowerCase() === targetAlbum && item.artist?.name?.trim().toLowerCase() === targetArtist
+        (item) => item.collectionName?.trim().toLowerCase() === targetAlbum && item.artistName?.trim().toLowerCase() === targetArtist
     );
     if (exactBoth) return exactBoth;
 
     const exactAlbumPartialArtist = results.find((item) => {
-        const itemArtist = item.artist?.name?.trim().toLowerCase() || '';
-        return item.title?.trim().toLowerCase() === targetAlbum &&
+        const itemArtist = item.artistName?.trim().toLowerCase() || '';
+        return item.collectionName?.trim().toLowerCase() === targetAlbum &&
             (itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist));
     });
     if (exactAlbumPartialArtist) return exactAlbumPartialArtist;
 
     const looseOverlap = results.find((item) => {
-        const itemTitle = item.title?.trim().toLowerCase() || '';
-        const itemArtist = item.artist?.name?.trim().toLowerCase() || '';
+        const itemTitle = item.collectionName?.trim().toLowerCase() || '';
+        const itemArtist = item.artistName?.trim().toLowerCase() || '';
         const titleMatches = itemTitle.includes(targetAlbum) || targetAlbum.includes(itemTitle);
         const artistMatches = itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist);
         return titleMatches && artistMatches;
@@ -446,58 +446,54 @@ const findBestDeezerAlbumMatch = (results, artist, album) => {
     return looseOverlap || results[0];
 };
 
-const getDeezerAlbumByArtistAndName = async (artist, album) => {
-    const cleanArtist = sanitizeDeezerTerm(artist);
-    const cleanAlbum = sanitizeDeezerTerm(album);
-
-    let searchData = await fetchDeezerJson('/search/album', {
-        q: `artist:"${cleanArtist}" album:"${cleanAlbum}"`,
-        limit: '10'
+const getItunesAlbumByArtistAndName = async (artist, album) => {
+    const data = await fetchItunesJson('/search', {
+        term: `${artist} ${album}`.trim(),
+        entity: 'album',
+        media: 'music',
+        limit: '15'
     });
-    let results = toArray(searchData?.data).filter((item) => item?.id && item?.title);
-
-    if (results.length === 0) {
-        searchData = await fetchDeezerJson('/search/album', {
-            q: `${cleanArtist} ${cleanAlbum}`.trim(),
-            limit: '10'
-        });
-        results = toArray(searchData?.data).filter((item) => item?.id && item?.title);
-    }
-
-    const bestMatch = findBestDeezerAlbumMatch(results, artist, album);
+    const results = toArray(data?.results).filter((item) => item?.collectionId && item?.collectionName);
+    const bestMatch = findBestItunesAlbumMatch(results, artist, album);
     if (!bestMatch) {
         return null;
     }
 
-    return await getDeezerAlbumById(String(bestMatch.id));
+    return await getItunesAlbumById(String(bestMatch.collectionId));
 };
 
-const searchDeezerTrackAlbums = async (artist, track) => {
-    const cleanArtist = sanitizeDeezerTerm(artist);
-    const cleanTrack = sanitizeDeezerTerm(track);
+const scoreTrackMatch = (item, targetArtist, targetTrack) => {
+    const itemArtist = item.artistName?.trim().toLowerCase() || '';
+    const itemTrack = item.trackName?.trim().toLowerCase() || '';
+    let score = 0;
+    if (itemArtist === targetArtist) score += 2;
+    else if (itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist)) score += 1;
+    if (itemTrack === targetTrack) score += 2;
+    else if (itemTrack.includes(targetTrack) || targetTrack.includes(itemTrack)) score += 1;
+    return score;
+};
 
-    let data = await fetchDeezerJson('/search/track', {
-        q: `artist:"${cleanArtist}" track:"${cleanTrack}"`,
+const searchItunesTrackAlbums = async (artist, track) => {
+    const data = await fetchItunesJson('/search', {
+        term: `${artist} ${track}`.trim(),
+        entity: 'song',
+        media: 'music',
         limit: '25'
     });
-    let tracks = toArray(data?.data);
 
-    if (tracks.length === 0) {
-        data = await fetchDeezerJson('/search/track', {
-            q: `${cleanArtist} ${cleanTrack}`.trim(),
-            limit: '25'
-        });
-        tracks = toArray(data?.data);
-    }
+    const targetArtist = artist.trim().toLowerCase();
+    const targetTrack = track.trim().toLowerCase();
 
-    const albums = tracks
-        .filter((t) => t?.album?.title)
-        .map((t) => ({
-            name: t.album.title,
-            artist: t.artist?.name || artist,
-            image: buildDeezerImages(t.album),
-            ...(t.album.id ? { deezerId: String(t.album.id) } : {})
-        }));
+    const sortedResults = toArray(data?.results)
+        .filter((t) => t?.collectionName)
+        .sort((a, b) => scoreTrackMatch(b, targetArtist, targetTrack) - scoreTrackMatch(a, targetArtist, targetTrack));
+
+    const albums = sortedResults.map((t) => ({
+        name: t.collectionName,
+        artist: t.artistName || artist,
+        image: buildItunesImages(t.artworkUrl100),
+        ...(t.collectionId ? { albumId: String(t.collectionId) } : {})
+    }));
 
     return deduplicateAlbums(albums);
 };
@@ -802,8 +798,8 @@ const makeLastFmRequest = async (method, params = {}, { signed = false, httpMeth
 };
 
 const validateAlbumInfoParams = (artist, album, mbid, id) => {
-    if (id !== undefined && id !== '' && !isValidDeezerId(id)) {
-        return { error: 'Invalid id format: must be a numeric Deezer ID' };
+    if (id !== undefined && id !== '' && !isValidNumericId(id)) {
+        return { error: 'Invalid id format: must be a numeric album ID' };
     }
 
     if (mbid !== undefined && mbid !== '' && !isValidUUID(mbid)) {
@@ -979,9 +975,9 @@ const lookupTrackAlbums = async (artist, track) => {
 
     let albums = [];
     try {
-        albums = await searchDeezerTrackAlbums(artist, track);
+        albums = await searchItunesTrackAlbums(artist, track);
     } catch {
-        console.warn('Deezer track lookup failed, falling back to MusicBrainz');
+        console.warn('iTunes track lookup failed, falling back to MusicBrainz');
     }
 
     if (albums.length === 0) {
@@ -1139,9 +1135,9 @@ app.get('/api/search-album', async (req, res) => {
     try {
         let albums = [];
         try {
-            albums = await searchDeezerAlbums(normalizedQuery);
+            albums = await searchItunesAlbums(normalizedQuery);
         } catch {
-            console.warn('Deezer album search failed, falling back to MusicBrainz');
+            console.warn('iTunes album search failed, falling back to MusicBrainz');
         }
 
         if (albums.length === 0) {
@@ -1170,9 +1166,9 @@ const resolveAlbumInfo = async (artist, album, mbid, id) => {
 
     if (id) {
         try {
-            data = await getDeezerAlbumById(id);
+            data = await getItunesAlbumById(id);
         } catch {
-            console.warn('Deezer album lookup by ID failed');
+            console.warn('iTunes album lookup by ID failed');
         }
         if (!data && artist && album) {
             data = await getMusicBrainzAlbumInfo(artist, album, mbid);
@@ -1182,9 +1178,9 @@ const resolveAlbumInfo = async (artist, album, mbid, id) => {
 
     if (artist && album) {
         try {
-            data = await getDeezerAlbumByArtistAndName(artist, album);
+            data = await getItunesAlbumByArtistAndName(artist, album);
         } catch {
-            console.warn('Deezer album lookup failed, falling back to MusicBrainz');
+            console.warn('iTunes album lookup failed, falling back to MusicBrainz');
         }
         if (!data) {
             data = await getMusicBrainzAlbumInfo(artist, album, mbid);
@@ -1200,7 +1196,7 @@ const resolveAlbumInfo = async (artist, album, mbid, id) => {
 };
 
 const getAlbumCacheKey = (artist, album, mbid, id) => {
-    if (id) return `deezer:${id}`;
+    if (id) return `itunes:${id}`;
     if (mbid) return `mbid:${mbid}`;
     return JSON.stringify(['album', artist, album]);
 };

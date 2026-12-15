@@ -816,8 +816,8 @@ const fetchAndSelectAlbum = withSpinner(async (album) => {
             artist: album.artist,
             album: album.name
         });
-        if (album.deezerId) {
-            params.set('id', album.deezerId);
+        if (album.albumId) {
+            params.set('id', album.albumId);
         } else if (album.mbid) {
             params.set('mbid', album.mbid);
         }
@@ -846,7 +846,7 @@ async function selectAlbum(album) {
     const urlMbid = currentParams.get('mbid');
     const urlQuery = currentParams.get('q');
 
-    const targetId = album.deezerId || null;
+    const targetId = album.albumId || null;
     const targetMbid = album.mbid || null;
 
     if (urlArtist !== album.artist || urlAlbum !== album.name || urlId !== targetId || urlMbid !== targetMbid) {
@@ -1315,7 +1315,7 @@ function handleAlbumModeState(params) {
             void selectAlbum({
                 artist,
                 name: album,
-                ...(id ? { deezerId: id } : {}),
+                ...(id ? { albumId: id } : {}),
                 ...(mbid ? { mbid } : {})
             });
         }
