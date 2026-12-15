@@ -13,4 +13,4 @@ A minimalist, responsive manual scrobbler for Last.fm.
 -   **Responsive**: Designed to work perfectly on both desktop and mobile devices.
 
 ## Preview
-![App Screenshot](https://github.com/user-attachments/assets/bc9b2bc0-c085-4141-817c-7642bbf010df)
+![App Screenshot](https://github.com/user-attachments/assets/3e551b6b-bf8b-4206-ba14-c1fbbf43e3e5)
