@@ -1,15 +1,12 @@
 const CONFIG = {
     BACKEND_URL: '/api',
     STORAGE_KEYS: {
-        USERNAME: 'lastfm_username',
-        USER_IMAGE: 'lastfm_user_image'
+        USERNAME: 'lastfm_username'
     }
 };
 
 const EDIT_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon"><use href="assets/icons/sprite.svg#icon-edit"/></svg>`;
 const DONE_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon"><use href="assets/icons/sprite.svg#icon-check"/></svg>`;
-const DELETE_ICON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" class="icon"><use href="assets/icons/sprite.svg#icon-delete"/></svg>`;
-const CHECKMARK_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon-checkmark"><use href="assets/icons/sprite.svg#icon-check-bold"/></svg>`;
 
 const authSection = document.getElementById('auth-section');
 const scrobbleSection = document.getElementById('scrobble-section');
@@ -20,7 +17,6 @@ const scrobbleForm = document.getElementById('scrobble-form');
 const statusMessage = document.getElementById('status-message');
 const loadingSpinnerContainer = document.getElementById('loading-spinner-container');
 const usernameDisplay = document.getElementById('username-display');
-const userAvatar = document.getElementById('user-avatar');
 
 const artistInput = document.getElementById('artist');
 const trackInput = document.getElementById('track');
@@ -33,7 +29,6 @@ const vaBtn = document.getElementById('va-btn');
 
 const modeTrackBtn = document.getElementById('mode-track');
 const modeAlbumBtn = document.getElementById('mode-album');
-const modeFixPastBtn = document.getElementById('mode-fix-past');
 const albumScrobbleContainer = document.getElementById('album-scrobble-container');
 
 const pinArtistBtn = document.getElementById('pin-artist');
@@ -42,12 +37,6 @@ const pinAlbumBtn = document.getElementById('pin-album');
 const pinAlbumArtistBtn = document.getElementById('pin-album-artist');
 
 const listenBtn = document.getElementById('listen-btn');
-
-const fixPastSection = document.getElementById('fix-past-section');
-const reloadHistoryBtn = document.getElementById('reload-history-btn');
-const historyList = document.getElementById('history-list');
-const filterNoAlbum = document.getElementById('filter-no-album');
-const filterDuplicates = document.getElementById('filter-duplicates');
 
 const albumSearchView = document.getElementById('album-search-view');
 const albumSearchInput = document.getElementById('album-search-input');
@@ -69,14 +58,12 @@ const albumTimeInput = document.getElementById('album-time');
 const albumNowBtn = document.getElementById('album-now-btn');
 const tracklistContainer = document.getElementById('tracklist-container');
 const confirmAlbumScrobbleBtn = document.getElementById('confirm-album-scrobble-btn');
-const loadMoreHistoryBtn = document.getElementById('load-more-history-btn');
 const albumTracksNotFound = document.getElementById('album-tracks-not-found');
 const continueManualBtn = document.getElementById('continue-manual-btn');
 
 const AppState = {
     user: {
-        name: localStorage.getItem(CONFIG.STORAGE_KEYS.USERNAME),
-        image: localStorage.getItem(CONFIG.STORAGE_KEYS.USER_IMAGE)
+        name: localStorage.getItem(CONFIG.STORAGE_KEYS.USERNAME)
     },
     ui: {
         statusTimeout: null
@@ -84,15 +71,9 @@ const AppState = {
     album: {
         tracks: [],
         selectAllBtn: null
-    },
-    history: {
-        page: 1,
-        tracks: []
     }
 };
 
-const HISTORY_LIMIT = 50;
-const DUPLICATE_WINDOW_SECONDS = 300;
 const DEFAULT_TRACK_DURATION = 180;
 
 // --- Audio Recognition ---
@@ -192,8 +173,13 @@ const doCheckAuth = async () => {
 
         if (data.authenticated) {
             const wasHidden = scrobbleSection.classList.contains('hidden');
-            if (data.user) {
-                updateUserSession(data.user.name, data.user.image);
+            if (data.user?.name) {
+                updateUserSession(data.user.name);
+            }
+            if (!AppState.user.name) {
+                clearUserSession();
+                showAuthUI();
+                return;
             }
             showScrobbleUI(wasHidden);
         } else {
@@ -219,9 +205,8 @@ async function checkAuthStatusWithSpinner() {
 
 function clearUserSession() {
     localStorage.removeItem(CONFIG.STORAGE_KEYS.USERNAME);
-    localStorage.removeItem(CONFIG.STORAGE_KEYS.USER_IMAGE);
+    localStorage.removeItem('lastfm_user_image');
     AppState.user.name = null;
-    AppState.user.image = null;
 }
 
 function showAuthUI() {
@@ -237,23 +222,6 @@ function showScrobbleUI(shouldRenderState = true) {
     if (AppState.user.name) {
         usernameDisplay.textContent = AppState.user.name;
         usernameDisplay.href = `https://www.last.fm/user/${encodeLastFmParam(AppState.user.name)}`;
-    }
-
-    try {
-        if (AppState.user.image) {
-            const parsedUrl = new URL(AppState.user.image);
-            if (parsedUrl.protocol === 'https:') {
-                userAvatar.src = parsedUrl.href;
-                userAvatar.classList.remove('hidden');
-            } else {
-                throw new Error('Invalid protocol');
-            }
-        } else {
-            throw new Error('No image');
-        }
-    } catch {
-        userAvatar.classList.add('hidden');
-        userAvatar.src = '';
     }
 
     if (shouldRenderState) {
@@ -296,7 +264,7 @@ const handleAuthCallback = withSpinner(async (token) => {
             throw new Error(data.message || data.error);
         }
 
-        updateUserSession(data.session.name, data.session.image);
+        updateUserSession(data.session.name);
 
         globalThis.history.replaceState({}, document.title, globalThis.location.pathname);
         showScrobbleUI();
@@ -358,36 +326,13 @@ function sanitizeString(str) {
     });
 }
 
-function updateUserSession(name, images) {
+function updateUserSession(name) {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name)) {
         return;
     }
 
     AppState.user.name = sanitizeString(name);
     localStorage.setItem(CONFIG.STORAGE_KEYS.USERNAME, AppState.user.name);
-
-    AppState.user.image = null;
-    localStorage.removeItem(CONFIG.STORAGE_KEYS.USER_IMAGE);
-
-    if (images) {
-        const imageUrls = getSortedImageUrls(images, ['small']);
-        if (imageUrls.length > 0) {
-            try {
-                const parsedUrl = new URL(imageUrls[0]);
-                if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
-                    AppState.user.image = parsedUrl.href;
-
-                    if (AppState.user.image.startsWith('https://lastfm-img.freetls.fastly.net/i/u/')) {
-                        AppState.user.image = AppState.user.image.replace('https://lastfm-img.freetls.fastly.net/i/u/34', 'https://lastfm-img.freetls.fastly.net/i/u/avatar42');
-                    }
-
-                    localStorage.setItem(CONFIG.STORAGE_KEYS.USER_IMAGE, AppState.user.image);
-                }
-            } catch {
-                // Invalid URL format
-            }
-        }
-    }
 }
 
 function setElementImage(element, images, preferences) {
@@ -565,43 +510,25 @@ function getTimestampFromInputs(dateEl, timeEl) {
 function showTrackMode() {
     modeTrackBtn.classList.add('active');
     modeAlbumBtn.classList.remove('active');
-    modeFixPastBtn.classList.remove('active');
     scrobbleForm.classList.remove('hidden');
     albumScrobbleContainer.classList.add('hidden');
-    fixPastSection.classList.add('hidden');
     artistInput.focus();
 }
 
 function showAlbumMode() {
     modeAlbumBtn.classList.add('active');
     modeTrackBtn.classList.remove('active');
-    modeFixPastBtn.classList.remove('active');
     scrobbleForm.classList.add('hidden');
     albumScrobbleContainer.classList.remove('hidden');
-    fixPastSection.classList.add('hidden');
     albumSearchInput.focus();
 }
 
-function showHistoryMode() {
-    modeFixPastBtn.classList.add('active');
-    modeTrackBtn.classList.remove('active');
-    modeAlbumBtn.classList.remove('active');
-    scrobbleForm.classList.add('hidden');
-    albumScrobbleContainer.classList.add('hidden');
-    fixPastSection.classList.remove('hidden');
-    void loadHistory();
-}
-
 modeTrackBtn.addEventListener('click', () => {
-    updateUrl({ mode: 'track', q: null, artist: null, album: null });
+    updateUrl({ mode: 'track', q: null, artist: null, album: null, id: null, mbid: null });
 });
 
 modeAlbumBtn.addEventListener('click', () => {
     updateUrl({ mode: 'album' });
-});
-
-modeFixPastBtn.addEventListener('click', () => {
-    updateUrl({ mode: 'history', q: null, artist: null, album: null });
 });
 
 // --- Pin Logic ---
@@ -629,6 +556,12 @@ const submitScrobble = withSpinner(async (payload) => {
         });
 
         const data = await response.json();
+
+        if (response.status === 401) {
+            clearUserSession();
+            showAuthUI();
+            throw new Error(data.error || 'Session expired. Please log in again');
+        }
 
         if (data.error) {
             throw new Error(data.message || data.error);
@@ -687,7 +620,7 @@ const findAlbumBtn = document.getElementById('find-album-btn');
 const trackAlbumResults = document.getElementById('track-album-results');
 
 const fetchTrackAlbums = withSpinner(async (artist, track) => {
-    trackAlbumResults.innerHTML = '';
+    trackAlbumResults.replaceChildren();
     trackAlbumResults.classList.remove('hidden');
 
     try {
@@ -793,7 +726,7 @@ function renderTrackAlbumResults(albums) {
 // --- Album Search Logic ---
 
 const fetchAlbumSearch = withSpinner(async (query) => {
-    albumResults.innerHTML = '';
+    albumResults.replaceChildren();
 
     try {
         const response = await fetch(`${CONFIG.BACKEND_URL}/search-album?query=${encodeURIComponent(query)}`);
@@ -827,7 +760,7 @@ async function performAlbumSearch() {
 
     const currentParams = new URLSearchParams(globalThis.location.search);
     if (currentParams.get('q') !== query) {
-        updateUrl({ mode: 'album', q: query, artist: null, album: null });
+        updateUrl({ mode: 'album', q: query, artist: null, album: null, id: null, mbid: null });
         return;
     }
 
@@ -836,7 +769,13 @@ async function performAlbumSearch() {
 
 albumSearchBtn.addEventListener('click', performAlbumSearch);
 albumSearchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') void performAlbumSearch();
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        if (e.isComposing || e.keyCode === 229) {
+            return;
+        }
+        void performAlbumSearch();
+    }
 });
 
 function renderAlbumResults(albums) {
@@ -864,7 +803,17 @@ function renderAlbumResults(albums) {
 
 const fetchAndSelectAlbum = withSpinner(async (album) => {
     try {
-        const url = `${CONFIG.BACKEND_URL}/get-album-info?artist=${encodeURIComponent(album.artist)}&album=${encodeURIComponent(album.name)}`;
+        const params = new URLSearchParams({
+            artist: album.artist,
+            album: album.name
+        });
+        if (album.deezerId) {
+            params.set('id', album.deezerId);
+        } else if (album.mbid) {
+            params.set('mbid', album.mbid);
+        }
+
+        const url = `${CONFIG.BACKEND_URL}/get-album-info?${params.toString()}`;
         const response = await fetch(url);
         const data = await response.json();
 
@@ -884,14 +833,21 @@ async function selectAlbum(album) {
     const currentParams = new URLSearchParams(globalThis.location.search);
     const urlArtist = currentParams.get('artist');
     const urlAlbum = currentParams.get('album');
+    const urlId = currentParams.get('id');
+    const urlMbid = currentParams.get('mbid');
     const urlQuery = currentParams.get('q');
 
-    if (urlArtist !== album.artist || urlAlbum !== album.name) {
+    const targetId = album.deezerId || null;
+    const targetMbid = album.mbid || null;
+
+    if (urlArtist !== album.artist || urlAlbum !== album.name || urlId !== targetId || urlMbid !== targetMbid) {
          updateUrl({
              mode: 'album',
              q: urlQuery,
              artist: album.artist,
-             album: album.name
+             album: album.name,
+             id: targetId,
+             mbid: targetMbid
          });
          return;
     }
@@ -976,8 +932,6 @@ function renderAlbumTracks(trackArray, albumInfo) {
     if (albumDateGroup) albumDateGroup.classList.remove('hidden');
     if (albumTracksNotFound) albumTracksNotFound.classList.add('hidden');
 
-    tracklistContainer.innerHTML = '';
-
     const headerRow = document.createElement('div');
     headerRow.className = 'track-row header';
 
@@ -998,7 +952,6 @@ function renderAlbumTracks(trackArray, albumInfo) {
     AppState.album.selectAllBtn = selectAllBtn;
 
     headerRow.appendChild(selectAllBtn);
-    tracklistContainer.appendChild(headerRow);
 
     albumDateInput.removeEventListener('input', updateTrackTimestamps);
     albumTimeInput.removeEventListener('input', updateTrackTimestamps);
@@ -1010,7 +963,7 @@ function renderAlbumTracks(trackArray, albumInfo) {
         fragment.appendChild(row);
     });
 
-    tracklistContainer.appendChild(fragment);
+    tracklistContainer.replaceChildren(headerRow, fragment);
 
     setTimestampToNow(albumDateInput, albumTimeInput);
 
@@ -1020,25 +973,15 @@ function renderAlbumTracks(trackArray, albumInfo) {
     setTimeout(updateTrackTimestamps, 0);
 }
 
-function createTrackCheckboxWrapper(trackObj, index) {
-    const checkboxWrapper = document.createElement('div');
-    checkboxWrapper.className = 'checkbox-wrapper';
-
+function createTrackCheckbox(trackObj, index) {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.id = `track-${index}`;
     checkbox.checked = true;
+    checkbox.setAttribute('aria-label', trackObj.name);
     checkbox.addEventListener('change', updateTrackTimestamps);
     trackObj.checkbox = checkbox;
-
-    const customCheckbox = document.createElement('div');
-    customCheckbox.className = 'custom-checkbox';
-    customCheckbox.innerHTML = CHECKMARK_SVG;
-
-    checkboxWrapper.appendChild(checkbox);
-    checkboxWrapper.appendChild(customCheckbox);
-
-    return checkboxWrapper;
+    return checkbox;
 }
 
 function createTrackInfo(track, index, trackObj, albumInfo) {
@@ -1088,7 +1031,7 @@ function createTrackRow(track, index, albumInfo) {
     const row = document.createElement('div');
     row.className = 'track-row';
 
-    const checkboxWrapper = createTrackCheckboxWrapper(trackObj, index);
+    const checkbox = createTrackCheckbox(trackObj, index);
     const trackInfo = createTrackInfo(track, index, trackObj, albumInfo);
 
     row.addEventListener('click', (e) => {
@@ -1099,7 +1042,7 @@ function createTrackRow(track, index, albumInfo) {
         updateTrackTimestamps();
     });
 
-    row.appendChild(checkboxWrapper);
+    row.appendChild(checkbox);
     row.appendChild(trackInfo);
 
     return row;
@@ -1165,7 +1108,7 @@ function updateTrackTimestamps() {
 
 backToSearchBtn.addEventListener('click', () => {
     const q = new URLSearchParams(globalThis.location.search).get('q');
-    updateUrl({ mode: 'album', q: q, artist: null, album: null });
+    updateUrl({ mode: 'album', q: q, artist: null, album: null, id: null, mbid: null });
 });
 
 if (editAlbumBtn) {
@@ -1223,6 +1166,11 @@ const processBatchScrobble = withSpinner(async (tracksToScrobble) => {
             });
 
             const data = await response.json();
+            if (response.status === 401) {
+                clearUserSession();
+                showAuthUI();
+                throw new Error(data.error || 'Session expired. Please log in again');
+            }
             if (data.error) {
                 throw new Error(data.message || data.error);
             }
@@ -1275,329 +1223,6 @@ confirmAlbumScrobbleBtn.addEventListener('click', async () => {
     }
 
     await processBatchScrobble(tracksToScrobble);
-});
-
-// --- Fix Past Logic ---
-
-if (reloadHistoryBtn) {
-    reloadHistoryBtn.addEventListener('click', () => loadHistory(false));
-}
-
-if (loadMoreHistoryBtn) {
-    loadMoreHistoryBtn.addEventListener('click', () => {
-        AppState.history.page++;
-        void loadHistory(true);
-    });
-}
-
-function resetHistoryView() {
-    AppState.history.page = 1;
-    historyList.innerHTML = '';
-    AppState.history.tracks = [];
-    if (loadMoreHistoryBtn) loadMoreHistoryBtn.classList.add('hidden');
-}
-
-async function fetchHistoryTracks(page) {
-    const response = await fetch(`${CONFIG.BACKEND_URL}/get-recent-tracks?user=${AppState.user.name}&limit=${HISTORY_LIMIT}&page=${page}`);
-    const data = await response.json();
-
-    if (data.error) {
-        throw new Error(data.message || data.error);
-    }
-
-    return toArray(data.recenttracks?.track);
-}
-
-function updateLoadMoreButton(trackCount) {
-    if (!loadMoreHistoryBtn) return;
-
-    if (trackCount < HISTORY_LIMIT) {
-        loadMoreHistoryBtn.classList.add('hidden');
-    } else {
-        loadMoreHistoryBtn.classList.remove('hidden');
-    }
-}
-
-function updateHistoryCache(newTracks, append) {
-    if (append && AppState.history.tracks.length > 0) {
-        AppState.history.tracks = [...AppState.history.tracks, ...newTracks];
-    } else {
-        AppState.history.tracks = newTracks;
-    }
-}
-
-const fetchAndRenderHistory = withSpinner(async (append) => {
-    try {
-        const newTracks = await fetchHistoryTracks(AppState.history.page);
-
-        updateLoadMoreButton(newTracks.length);
-        updateHistoryCache(newTracks, append);
-
-        const scrollPos = globalThis.scrollY;
-        renderHistory(AppState.history.tracks);
-        if (append) globalThis.scrollTo(0, scrollPos);
-
-    } catch (error) {
-        showStatus(`Error: ${error.message}`, 'error');
-    }
-});
-
-async function loadHistory(append = false) {
-    if (!AppState.user.name) {
-        showStatus('Please login first', 'error');
-        return;
-    }
-
-    if (!append) {
-        resetHistoryView();
-    }
-
-    await fetchAndRenderHistory(append);
-}
-
-
-function isDuplicateTrack(track, prevTrack) {
-    if (!prevTrack) return false;
-    if (track.name !== prevTrack.name || track.artist['#text'] !== prevTrack.artist['#text']) {
-        return false;
-    }
-    const timeDiff = Math.abs(Number.parseInt(track.date.uts) - Number.parseInt(prevTrack.date.uts));
-    return timeDiff < DUPLICATE_WINDOW_SECONDS;
-}
-
-function filterHistoryTracks(tracks, showNoAlbum, showDuplicates) {
-    const result = [];
-    let prevTrack = null;
-    let inDupSequence = false;
-
-    for (const track of tracks) {
-        if (track['@attr']?.nowplaying === 'true') continue;
-        if (showNoAlbum && track.album?.['#text']) {
-            inDupSequence = false;
-            prevTrack = null;
-            continue;
-        }
-
-        if (!showDuplicates) {
-            result.push(track);
-            continue;
-        }
-
-        if (isDuplicateTrack(track, prevTrack)) {
-            if (!inDupSequence) {
-                result.push(prevTrack);
-            }
-            result.push(track);
-            inDupSequence = true;
-            prevTrack = track;
-            continue;
-        }
-
-        inDupSequence = false;
-        prevTrack = track;
-    }
-    return result;
-}
-
-function createHistoryCover(track) {
-    const coverImg = document.createElement('img');
-    coverImg.className = 'history-cover';
-    coverImg.alt = track.album?.['#text'] || 'Album Cover';
-
-    return setElementImage(coverImg, track.image);
-}
-
-function createHistoryInfo(track) {
-    const isNoAlbum = !track.album?.['#text'];
-
-    const info = document.createElement('div');
-    info.className = 'history-info';
-
-    const title = document.createElement('a');
-    title.className = 'history-track';
-    title.textContent = track.name;
-    title.href = `https://www.last.fm/music/${encodeLastFmParam(track.artist['#text'])}/_/${encodeLastFmParam(track.name)}`;
-    title.target = '_blank';
-    title.rel = 'noopener noreferrer';
-
-    const artist = document.createElement('a');
-    artist.className = 'history-artist';
-    artist.textContent = track.artist['#text'];
-    artist.href = `https://www.last.fm/music/${encodeLastFmParam(track.artist['#text'])}`;
-    artist.target = '_blank';
-    artist.rel = 'noopener noreferrer';
-
-    info.appendChild(title);
-    info.appendChild(artist);
-
-    if (!isNoAlbum) {
-        const meta = document.createElement('div');
-        meta.className = 'history-meta';
-
-        const albumLink = document.createElement('a');
-        albumLink.className = 'history-album-link';
-        albumLink.textContent = track.album['#text'];
-        albumLink.href = `https://www.last.fm/music/${encodeLastFmParam(track.artist['#text'])}/${encodeLastFmParam(track.album['#text'])}`;
-        albumLink.target = '_blank';
-        albumLink.rel = 'noopener noreferrer';
-        meta.appendChild(albumLink);
-
-        info.appendChild(meta);
-    }
-
-    return info;
-}
-
-function handleEditScrobble(track) {
-    modeTrackBtn.click();
-    artistInput.value = track.artist['#text'];
-    trackInput.value = track.name;
-    albumInput.value = track.album?.['#text'] || '';
-    albumArtistInput.value = track.albumArtist?.['#text'] || '';
-    syncVaButtonState();
-
-    if (track.date?.uts) {
-        const dateObj = new Date(track.date.uts * 1000);
-        updateDateTimeInputs(dateObj, dateInput, timeInput);
-    }
-
-    if (pinArtistBtn.classList.contains('active')) pinArtistBtn.click();
-    if (pinTrackBtn.classList.contains('active')) pinTrackBtn.click();
-    if (pinAlbumBtn.classList.contains('active')) pinAlbumBtn.click();
-    if (pinAlbumArtistBtn.classList.contains('active')) pinAlbumArtistBtn.click();
-
-    globalThis.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function createIconButton(className, iconSvg, title) {
-    const btn = document.createElement('button');
-    btn.className = className;
-    btn.innerHTML = iconSvg;
-    btn.title = title;
-    return btn;
-}
-
-function createHistoryActionButtons(track) {
-    const buttonsDiv = document.createElement('div');
-    buttonsDiv.className = 'history-buttons';
-
-    const editBtn = createIconButton('edit-scrobble-btn', EDIT_ICON_SVG, 'Edit Scrobble');
-    editBtn.addEventListener('click', () => handleEditScrobble(track));
-
-    const deleteBtn = createIconButton('delete-scrobble-btn', DELETE_ICON_SVG, 'Delete Scrobble');
-    deleteBtn.dataset.artist = track.artist['#text'];
-    deleteBtn.dataset.track = track.name;
-    if (track.date?.uts) {
-        deleteBtn.dataset.timestamp = track.date.uts;
-    }
-
-    buttonsDiv.appendChild(editBtn);
-    buttonsDiv.appendChild(deleteBtn);
-
-    return buttonsDiv;
-}
-
-function createHistoryItem(track, dateObj) {
-    const item = document.createElement('div');
-    item.className = 'history-item';
-
-    item.appendChild(createHistoryCover(track));
-    item.appendChild(createHistoryInfo(track));
-
-    const rightDiv = document.createElement('div');
-    rightDiv.className = 'history-right';
-
-    const timeSpan = document.createElement('span');
-    timeSpan.className = 'history-time';
-    timeSpan.textContent = dateObj.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-    rightDiv.appendChild(timeSpan);
-    rightDiv.appendChild(createHistoryActionButtons(track));
-
-    item.appendChild(rightDiv);
-
-    return item;
-}
-
-function renderHistory(tracks) {
-    historyList.innerHTML = '';
-    const showNoAlbum = filterNoAlbum.classList.contains('active');
-    const showDuplicates = filterDuplicates.classList.contains('active');
-
-    const filteredTracks = filterHistoryTracks(tracks, showNoAlbum, showDuplicates);
-
-    if (filteredTracks.length === 0) {
-        const p = document.createElement('p');
-        p.className = 'no-tracks-message';
-        p.textContent = 'No tracks found matching criteria.';
-        historyList.replaceChildren(p);
-        return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    let lastDateStr = '';
-
-    filteredTracks.forEach(track => {
-        const dateObj = track.date ? new Date(track.date.uts * 1000) : new Date();
-        const day = String(dateObj.getDate()).padStart(2, '0');
-        const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-        const year = dateObj.getFullYear();
-        const dateStr = `${day}.${month}.${year}`;
-
-        if (dateStr !== lastDateStr) {
-            const sep = document.createElement('div');
-            sep.className = 'date-separator';
-            sep.textContent = dateStr;
-            fragment.appendChild(sep);
-            lastDateStr = dateStr;
-        }
-
-        const item = createHistoryItem(track, dateObj);
-        fragment.appendChild(item);
-    });
-
-    historyList.appendChild(fragment);
-}
-
-filterNoAlbum.addEventListener('click', () => {
-   filterNoAlbum.classList.toggle('active');
-   if (AppState.history.tracks.length > 0) {
-       renderHistory(AppState.history.tracks);
-   } else {
-       void loadHistory();
-   }
-});
-
-filterDuplicates.addEventListener('click', () => {
-   filterDuplicates.classList.toggle('active');
-   if (AppState.history.tracks.length > 0) {
-       renderHistory(AppState.history.tracks);
-   } else {
-       void loadHistory();
-   }
-});
-
-async function deleteScrobble(timestamp) {
-    // timestamp is in seconds (unix timestamp)
-    // We need to convert it to a Date object to get the YYYY-MM-DD
-    const dateObj = new Date(timestamp * 1000);
-    const year = dateObj.getFullYear();
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const dateStr = `${year}-${month}-${day}`;
-
-    const url = `https://www.last.fm/user/${encodeLastFmParam(AppState.user.name)}/library?from=${dateStr}&to=${dateStr}`;
-
-    globalThis.open(url, '_blank');
-}
-
-document.addEventListener('click', async (e) => {
-    const deleteBtn = e.target.closest('.delete-scrobble-btn');
-    if (deleteBtn) {
-        const timestamp = deleteBtn.dataset.timestamp;
-
-        await deleteScrobble(timestamp);
-    }
 });
 
 // --- Initialization ---
@@ -1657,12 +1282,10 @@ function renderStateFromUrl() {
     const params = new URLSearchParams(globalThis.location.search);
     const mode = params.get('mode') || 'track';
 
-    if (mode === 'track') {
-        showTrackMode();
-    } else if (mode === 'album') {
+    if (mode === 'album') {
         handleAlbumModeState(params);
-    } else if (mode === 'history') {
-        showHistoryMode();
+    } else {
+        showTrackMode();
     }
 }
 
@@ -1671,6 +1294,8 @@ function handleAlbumModeState(params) {
     const q = params.get('q');
     const artist = params.get('artist');
     const album = params.get('album');
+    const id = params.get('id');
+    const mbid = params.get('mbid');
 
     if (artist && album) {
         const currentArtist = selectedAlbumArtist.value;
@@ -1678,7 +1303,12 @@ function handleAlbumModeState(params) {
         const isVerificationView = !albumVerificationView.classList.contains('hidden');
 
         if (!isVerificationView || currentArtist !== artist || currentAlbum !== album) {
-            void selectAlbum({ artist: artist, name: album });
+            void selectAlbum({
+                artist,
+                name: album,
+                ...(id ? { deezerId: id } : {}),
+                ...(mbid ? { mbid } : {})
+            });
         }
     } else if (q) {
         if (albumSearchInput.value !== q || albumResults.dataset.query !== q || albumResults.children.length === 0) {

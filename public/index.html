@@ -20,7 +20,7 @@
     <meta name="twitter:description" content="A minimalist manual scrobbler for Last.fm">
     <meta name="twitter:image" content="https://i.imgur.com/XXR86GF.png">
 
-    <link rel="stylesheet" href="style.css" integrity="sha512-pSzS1hzGRUWXalcP/XJcKEkozjx7nXnsCBZpJ9odv2JOaYhN3hbhKKHDYxH306//7H0+QYIwZdEWsKf/z/nH3w==">
+    <link rel="stylesheet" href="style.css" integrity="sha512-z6uoF0KNlpk8RawMVCEZnd7fTg/zkvhNi1etdnzjiv8DEvU2KF93Kl0rH1UfiW9Hql5vB3T1Aia+fsScXxLgqg==">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg">
     <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/icon-180.png">
@@ -41,7 +41,6 @@
                 </div>
 
                 <div id="header-user-info" class="header-right hidden">
-                    <img id="user-avatar" class="user-avatar hidden" alt="User Avatar">
                     <a id="username-display" href="#" target="_blank" rel="noopener noreferrer">...</a>
                     <button id="logout-btn" class="btn text-btn" aria-label="Logout">
                         <svg width="20" height="20" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-logout"></use></svg>
@@ -64,7 +63,6 @@
                 <div class="mode-toggle">
                     <button id="mode-track" class="toggle-btn active">Track</button>
                     <button id="mode-album" class="toggle-btn">Album</button>
-                    <button id="mode-fix-past" class="toggle-btn">Fix Past</button>
                 </div>
 
                 <form id="scrobble-form">
@@ -185,22 +183,6 @@
                         <button id="confirm-album-scrobble-btn" class="btn primary">Scrobble Album</button>
                     </div>
                 </div>
-
-                <div id="fix-past-section" class="hidden">
-                    <div id="fix-past-controls">
-                        <div class="filters">
-                            <button id="filter-no-album" class="btn secondary small-btn">No Album</button>
-                            <button id="filter-duplicates" class="btn secondary small-btn">Duplicates</button>
-                            <button id="reload-history-btn" class="btn secondary small-btn" title="Reload History">
-                                <svg width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-refresh"></use></svg>
-                                Refresh
-                            </button>
-                        </div>
-                    </div>
-                    <div id="history-list">
-                    </div>
-                    <button id="load-more-history-btn" class="btn secondary hidden">Load More</button>
-                </div>
             </section>
         </main>
 
@@ -215,6 +197,6 @@
         <div class="spinner"></div>
     </div>
 
-    <script type="module" src="app.js" integrity="sha512-jgmFRA6Z7gw2fMhG9Av/SyNwdvudGLyWnK0AKFPJZtlAzNm8Sfgd3S2LhLJjyv8f8hSBWKHDV90q80ftMCutog=="></script>
+    <script type="module" src="app.js" integrity="sha512-dIcK4gd9pUiWznMFMhqRYoLjngOnv2lWj32TpD2eKnaoW1OPTyzso44WNNorl4umiQ7ydn/er4YF/vsq6PQ7dA=="></script>
 </body>
 </html>

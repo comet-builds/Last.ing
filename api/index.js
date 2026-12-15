@@ -12,6 +12,18 @@ const API_KEY = process.env.LASTFM_API_KEY;
 const SHARED_SECRET = process.env.LASTFM_SHARED_SECRET;
 const MUSICBRAINZ_API_ROOT = 'https://musicbrainz.org/ws/2/';
 const MUSICBRAINZ_USER_AGENT = 'Last.ing/1.0 ( https://github.com/comet-builds/Last.ing )';
+const DEEZER_API_ROOT = 'https://api.deezer.com';
+const ALLOWED_DEEZER_IMAGE_HOSTS = new Set(['cdn-images.dzcdn.net', 'e-cdns-images.dzcdn.net']);
+const DEEZER_ID_REGEX = /^\d{1,15}$/;
+const SESSION_KEY_COOKIE = 'lastfm_session_key';
+const USERNAME_COOKIE = 'lastfm_username';
+const SESSION_COOKIE_BASE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Strict',
+    signed: true
+};
+const SESSION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60 * 1000;
 const CACHE_SIZE_LIMIT = 500;
 const MAX_STRING_LENGTH = 500;
 const MAX_BODY_SIZE = 256 * 1024; // 256KB
@@ -253,9 +265,15 @@ const albumSearchCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
 const mbMbidCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
 const mbTracklistCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
 const searchCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
-const userCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
 
 // --- Helper Functions ---
+
+const clearSessionCookies = (res) => {
+    res.clearCookie(SESSION_KEY_COOKIE, SESSION_COOKIE_BASE_OPTIONS);
+    res.clearCookie(USERNAME_COOKIE, SESSION_COOKIE_BASE_OPTIONS);
+};
+
+const isInvalidSessionError = (error) => error?.response?.data?.error === 9;
 
 const ensureString = (val, maxLength = MAX_STRING_LENGTH) => {
     if (typeof val !== 'string') return false;
@@ -274,10 +292,203 @@ const isValidUUID = (val) => {
     return typeof val === 'string' && UUID_REGEX.test(val);
 };
 
+const isValidDeezerId = (val) => {
+    return typeof val === 'string' && DEEZER_ID_REGEX.test(val);
+};
+
 const LUCENE_ESCAPE_REGEX = /([+\-!(){}[\]^"~*?:/\\&|])/g;
 
 const escapeLucene = (str) => {
     return str.replaceAll(LUCENE_ESCAPE_REGEX, String.raw`\$1`);
+};
+
+const sanitizeDeezerTerm = (str) => {
+    return str.replaceAll(/["\r\n]/g, ' ').trim();
+};
+
+const isAllowedDeezerImageUrl = (url) => {
+    if (typeof url !== 'string' || !url) return false;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' && ALLOWED_DEEZER_IMAGE_HOSTS.has(parsed.hostname);
+    } catch {
+        return false;
+    }
+};
+
+const buildDeezerImages = (albumObj) => {
+    const entries = [
+        ['small', albumObj?.cover_small],
+        ['medium', albumObj?.cover_medium],
+        ['large', albumObj?.cover_big],
+        ['extralarge', albumObj?.cover_xl]
+    ];
+
+    return entries
+        .filter(([, url]) => isAllowedDeezerImageUrl(url))
+        .map(([size, url]) => ({ size, '#text': url }));
+};
+
+const fetchDeezerJson = async (path, params = {}) => {
+    const url = new URL(path, DEEZER_API_ROOT);
+    const paramEntries = Object.entries(params);
+    if (paramEntries.length > 0) {
+        url.search = new URLSearchParams(params).toString();
+    }
+
+    const data = await fetchJson(url);
+    if (data?.error) {
+        throw new Error(data.error.message || 'Deezer API error');
+    }
+
+    return data;
+};
+
+const searchDeezerAlbums = async (query) => {
+    const data = await fetchDeezerJson('/search/album', { q: query, limit: '30' });
+    return toArray(data?.data)
+        .filter((item) => item?.title && item?.id)
+        .map((item) => ({
+            name: item.title,
+            artist: item.artist?.name || '',
+            image: buildDeezerImages(item),
+            deezerId: String(item.id)
+        }));
+};
+
+const fetchAllDeezerAlbumTracks = async (deezerId, initialTracksData, nbTracks) => {
+    const initialTracks = toArray(initialTracksData?.data);
+    if ((!nbTracks || initialTracks.length >= nbTracks) && !initialTracksData?.next) {
+        return initialTracks;
+    }
+
+    try {
+        const page1 = await fetchDeezerJson(`/album/${deezerId}/tracks`, { limit: '100' });
+        let allTracks = toArray(page1?.data);
+        if (page1?.next) {
+            const page2 = await fetchDeezerJson(`/album/${deezerId}/tracks`, { index: '100', limit: '100' });
+            allTracks = allTracks.concat(toArray(page2?.data));
+        }
+        return allTracks.length > 0 ? allTracks : initialTracks;
+    } catch {
+        return initialTracks;
+    }
+};
+
+const formatDeezerAlbumInfo = (data, tracks) => ({
+    album: {
+        name: data.title || '',
+        artist: data.artist?.name || '',
+        image: buildDeezerImages(data),
+        deezerId: String(data.id),
+        tracks: {
+            track: tracks.map((t, index) => ({
+                name: t.title,
+                duration: Number.isFinite(t.duration) ? t.duration : 0,
+                artist: { name: t.artist?.name || data.artist?.name || '' },
+                rank: t.track_position || index + 1
+            }))
+        }
+    }
+});
+
+const getDeezerAlbumById = async (deezerId) => {
+    if (!isValidDeezerId(deezerId)) {
+        return null;
+    }
+
+    const data = await fetchDeezerJson(`/album/${deezerId}`);
+    if (!data?.id) {
+        return null;
+    }
+
+    const tracks = await fetchAllDeezerAlbumTracks(deezerId, data.tracks, data.nb_tracks);
+    return formatDeezerAlbumInfo(data, tracks);
+};
+
+const findBestDeezerAlbumMatch = (results, artist, album) => {
+    if (!results || results.length === 0) return null;
+
+    const targetAlbum = album.trim().toLowerCase();
+    const targetArtist = artist.trim().toLowerCase();
+
+    const exactBoth = results.find(
+        (item) => item.title?.trim().toLowerCase() === targetAlbum && item.artist?.name?.trim().toLowerCase() === targetArtist
+    );
+    if (exactBoth) return exactBoth;
+
+    const exactAlbumPartialArtist = results.find((item) => {
+        const itemArtist = item.artist?.name?.trim().toLowerCase() || '';
+        return item.title?.trim().toLowerCase() === targetAlbum &&
+            (itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist));
+    });
+    if (exactAlbumPartialArtist) return exactAlbumPartialArtist;
+
+    const looseOverlap = results.find((item) => {
+        const itemTitle = item.title?.trim().toLowerCase() || '';
+        const itemArtist = item.artist?.name?.trim().toLowerCase() || '';
+        const titleMatches = itemTitle.includes(targetAlbum) || targetAlbum.includes(itemTitle);
+        const artistMatches = itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist);
+        return titleMatches && artistMatches;
+    });
+
+    return looseOverlap || results[0];
+};
+
+const getDeezerAlbumByArtistAndName = async (artist, album) => {
+    const cleanArtist = sanitizeDeezerTerm(artist);
+    const cleanAlbum = sanitizeDeezerTerm(album);
+
+    let searchData = await fetchDeezerJson('/search/album', {
+        q: `artist:"${cleanArtist}" album:"${cleanAlbum}"`,
+        limit: '10'
+    });
+    let results = toArray(searchData?.data).filter((item) => item?.id && item?.title);
+
+    if (results.length === 0) {
+        searchData = await fetchDeezerJson('/search/album', {
+            q: `${cleanArtist} ${cleanAlbum}`.trim(),
+            limit: '10'
+        });
+        results = toArray(searchData?.data).filter((item) => item?.id && item?.title);
+    }
+
+    const bestMatch = findBestDeezerAlbumMatch(results, artist, album);
+    if (!bestMatch) {
+        return null;
+    }
+
+    return await getDeezerAlbumById(String(bestMatch.id));
+};
+
+const searchDeezerTrackAlbums = async (artist, track) => {
+    const cleanArtist = sanitizeDeezerTerm(artist);
+    const cleanTrack = sanitizeDeezerTerm(track);
+
+    let data = await fetchDeezerJson('/search/track', {
+        q: `artist:"${cleanArtist}" track:"${cleanTrack}"`,
+        limit: '25'
+    });
+    let tracks = toArray(data?.data);
+
+    if (tracks.length === 0) {
+        data = await fetchDeezerJson('/search/track', {
+            q: `${cleanArtist} ${cleanTrack}`.trim(),
+            limit: '25'
+        });
+        tracks = toArray(data?.data);
+    }
+
+    const albums = tracks
+        .filter((t) => t?.album?.title)
+        .map((t) => ({
+            name: t.album.title,
+            artist: t.artist?.name || artist,
+            image: buildDeezerImages(t.album),
+            ...(t.album.id ? { deezerId: String(t.album.id) } : {})
+        }));
+
+    return deduplicateAlbums(albums);
 };
 
 const searchMusicBrainzRelease = async (artist, album) => {
@@ -314,7 +525,7 @@ const searchMusicBrainzRelease = async (artist, album) => {
     return null;
 };
 
-const fetchReleaseMedia = async (mbid) => {
+const fetchMusicBrainzRelease = async (mbid) => {
     const lookupUrl = new URL(`${MUSICBRAINZ_API_ROOT}release/${encodeURIComponent(mbid)}`);
     lookupUrl.search = new URLSearchParams({
         inc: 'recordings+artist-credits',
@@ -326,7 +537,12 @@ const fetchReleaseMedia = async (mbid) => {
             'User-Agent': MUSICBRAINZ_USER_AGENT
         }
     });
-    return lookupData.media;
+
+    return {
+        title: lookupData.title || '',
+        artist: lookupData['artist-credit']?.[0]?.artist?.name || lookupData['artist-credit']?.[0]?.name || '',
+        media: lookupData.media || []
+    };
 };
 
 const parseReleaseTracks = (media, defaultArtist) => {
@@ -338,7 +554,7 @@ const parseReleaseTracks = (media, defaultArtist) => {
             medium.tracks.forEach(track => {
                 tracks.push({
                     name: track.title,
-                    duration: Math.round(track.length / 1000), // Convert ms to seconds
+                    duration: track.length ? Math.round(track.length / 1000) : 0, // Convert ms to seconds
                     artist: {
                         name: track['artist-credit']?.[0]?.artist?.name || defaultArtist
                     },
@@ -363,7 +579,7 @@ const getReleaseTracks = async (mbid, defaultArtist) => {
         return cachedData;
     }
 
-    const media = await fetchReleaseMedia(mbid);
+    const { media } = await fetchMusicBrainzRelease(mbid);
 
     if (!media || media.length === 0) {
         // Cache negative result
@@ -395,6 +611,103 @@ const getMusicBrainzTracklist = async (artist, album, mbid) => {
     }
 
     return await getReleaseTracks(releaseMbid, artist);
+};
+
+const searchMusicBrainzAlbums = async (query) => {
+    const searchUrl = new URL(`${MUSICBRAINZ_API_ROOT}release/`);
+    searchUrl.search = new URLSearchParams({
+        query: escapeLucene(query),
+        limit: '25',
+        fmt: 'json'
+    }).toString();
+
+    const data = await fetchJson(searchUrl, {
+        headers: {
+            'User-Agent': MUSICBRAINZ_USER_AGENT
+        }
+    });
+
+    const albums = toArray(data?.releases)
+        .filter((r) => r?.title)
+        .map((r) => ({
+            name: r.title,
+            artist: r['artist-credit']?.[0]?.artist?.name || r['artist-credit']?.[0]?.name || '',
+            image: [],
+            mbid: r.id
+        }));
+
+    return deduplicateAlbums(albums);
+};
+
+const getMusicBrainzAlbumInfo = async (artist, album, mbid) => {
+    let releaseMbid = mbid && isValidUUID(mbid) ? mbid : null;
+
+    if (!releaseMbid && artist && album) {
+        releaseMbid = await searchMusicBrainzRelease(artist, album);
+    }
+
+    if (!releaseMbid) {
+        if (artist && album) {
+            return {
+                album: {
+                    name: album,
+                    artist,
+                    image: [],
+                    tracks: { track: [] }
+                }
+            };
+        }
+        return null;
+    }
+
+    const release = await fetchMusicBrainzRelease(releaseMbid);
+    const resolvedArtist = artist || release.artist;
+    const resolvedAlbum = album || release.title;
+    const tracks = parseReleaseTracks(release.media, resolvedArtist);
+    mbTracklistCache.set(releaseMbid, tracks);
+
+    return {
+        album: {
+            name: resolvedAlbum,
+            artist: resolvedArtist,
+            mbid: releaseMbid,
+            image: [],
+            tracks: { track: tracks }
+        }
+    };
+};
+
+const searchMusicBrainzTrackAlbums = async (artist, track) => {
+    const query = `recording:${escapeLucene(track)} AND artist:${escapeLucene(artist)}`;
+    const searchUrl = new URL(`${MUSICBRAINZ_API_ROOT}recording/`);
+    searchUrl.search = new URLSearchParams({
+        query,
+        limit: '10',
+        fmt: 'json'
+    }).toString();
+
+    const data = await fetchJson(searchUrl, {
+        headers: {
+            'User-Agent': MUSICBRAINZ_USER_AGENT
+        }
+    });
+
+    const albums = [];
+    for (const recording of toArray(data?.recordings)) {
+        const recArtist = recording['artist-credit']?.[0]?.artist?.name || artist;
+        for (const rel of toArray(recording?.releases)) {
+            if (rel?.title) {
+                albums.push({
+                    name: rel.title,
+                    artist: recArtist,
+                    image: [],
+                    ...(rel.id ? { mbid: rel.id } : {})
+                });
+            }
+        }
+    }
+
+    return deduplicateAlbums(albums);
 };
 
 
@@ -477,21 +790,27 @@ const makeLastFmRequest = async (method, params = {}, { signed = false, httpMeth
     return executeLastFmRequest(httpMethod, requestParams);
 };
 
-const validateAlbumInfoParams = (artist, album, mbid) => {
-    if (mbid !== undefined && mbid !== '') {
-        return isValidUUID(mbid)
-            ? { error: null }
-            : { error: 'Invalid mbid format: must be a valid UUID string' };
+const validateAlbumInfoParams = (artist, album, mbid, id) => {
+    if (id !== undefined && id !== '' && !isValidDeezerId(id)) {
+        return { error: 'Invalid id format: must be a numeric Deezer ID' };
+    }
+
+    if (mbid !== undefined && mbid !== '' && !isValidUUID(mbid)) {
+        return { error: 'Invalid mbid format: must be a valid UUID string' };
+    }
+
+    if ((id !== undefined && id !== '') || (mbid !== undefined && mbid !== '')) {
+        return { error: null };
     }
 
     if (artist !== undefined || album !== undefined) {
-        if (!ensureString(artist) || !ensureString(album)) {
-            return { error: `Invalid parameters: artist and album must be strings under ${MAX_STRING_LENGTH} characters` };
+        if (!ensureString(artist) || !ensureString(album) || !artist.trim() || !album.trim()) {
+            return { error: `Invalid parameters: artist and album must be non-empty strings under ${MAX_STRING_LENGTH} characters` };
         }
         return { error: null };
     }
 
-    return { error: 'Missing required parameters: (artist and album) or mbid' };
+    return { error: 'Missing required parameters: (artist and album), id, or mbid' };
 };
 
 const hasAlbumTracks = (album) => {
@@ -526,253 +845,6 @@ const enrichAlbumWithMusicBrainzFallback = async (data, artist, album, mbid) => 
     }
 };
 
-const getAlbumInfoFromTrack = (trackInfo) => {
-    const title = trackInfo?.album?.title;
-    const artist = trackInfo?.album?.artist || trackInfo?.artist?.name;
-    if (title && artist) {
-        return {
-            name: title,
-            artist,
-            image: trackInfo.album.image,
-            mbid: trackInfo.album.mbid,
-            url: trackInfo.album.url
-        };
-    }
-    return null;
-};
-
-const validateTrackDataTypes = (artist, track, album, albumArtist, indexStr) => {
-    if (!ensureString(artist) || !ensureString(track)) {
-        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
-    }
-    if (album && !ensureString(album)) {
-        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
-    }
-    if (albumArtist && !ensureString(albumArtist)) {
-        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
-    }
-    return { isValid: true };
-};
-
-const validateTrackData = (trackData, index) => {
-    const indexStr = index === undefined ? '' : ` at index ${index}`;
-
-    if (trackData === null || trackData === undefined || typeof trackData !== 'object') {
-        return { isValid: false, error: `Invalid track data${indexStr}` };
-    }
-
-    const { artist, track, timestamp, album, albumArtist } = trackData;
-
-    if (!artist || !track || !timestamp) {
-        return { isValid: false, error: `Missing required fields${indexStr} (artist, track, timestamp)` };
-    }
-
-    const typeValidation = validateTrackDataTypes(artist, track, album, albumArtist, indexStr);
-    if (!typeValidation.isValid) return typeValidation;
-
-    if (typeof timestamp !== 'number' || !Number.isInteger(timestamp)) {
-        return { isValid: false, error: `Invalid data type${indexStr}: timestamp must be an integer` };
-    }
-
-    return { isValid: true };
-};
-
-const validateScrobbleTrack = (trackData) => validateTrackData(trackData);
-
-const validateBatchScrobbleTracks = (tracks) => {
-    if (!tracks || !Array.isArray(tracks) || tracks.length === 0) {
-        return { isValid: false, error: 'Missing tracks array' };
-    }
-
-    if (tracks.length > 50) {
-        return { isValid: false, error: 'Batch limit exceeded: Max 50 tracks per request' };
-    }
-
-    for (let i = 0; i < tracks.length; i++) {
-        const validation = validateTrackData(tracks[i], i);
-        if (!validation.isValid) {
-            return validation;
-        }
-    }
-
-    return { isValid: true };
-};
-
-const formatScrobbleParams = (trackData, sessionKey) => {
-    const params = {
-        artist: trackData.artist,
-        track: trackData.track,
-        timestamp: trackData.timestamp,
-        sk: sessionKey
-    };
-
-    if (trackData.album) params.album = trackData.album;
-    if (trackData.albumArtist) params.albumArtist = trackData.albumArtist;
-
-    return params;
-};
-
-const formatBatchScrobbleParams = (tracks, sessionKey) => {
-    const params = { sk: sessionKey };
-
-    tracks.forEach((trackData, index) => {
-        params[`artist[${index}]`] = trackData.artist;
-        params[`track[${index}]`] = trackData.track;
-        params[`timestamp[${index}]`] = trackData.timestamp;
-
-        if (trackData.album) {
-            params[`album[${index}]`] = trackData.album;
-        }
-        if (trackData.albumArtist) {
-            params[`albumArtist[${index}]`] = trackData.albumArtist;
-        }
-    });
-
-    return params;
-};
-
-
-const getDirectTrackAlbum = async (artist, track) => {
-    const cacheKey = JSON.stringify(['track', artist, track]);
-    const cachedData = albumCache.get(cacheKey);
-    if (cachedData !== undefined) {
-        return cachedData;
-    }
-    try {
-        const data = await makeLastFmRequest('track.getInfo', { artist, track });
-        const albumInfo = getAlbumInfoFromTrack(data.track);
-        albumCache.set(cacheKey, albumInfo);
-        return albumInfo;
-    } catch {
-        console.warn('Direct lookup failed');
-        albumCache.set(cacheKey, null);
-        return null;
-    }
-};
-
-const isTrackUnique = (t, tArtistLower, tNameLower, seenMbids, seenNames) => {
-    const mbid = t.mbid || '';
-    if (mbid) {
-        if (!seenMbids.has(mbid)) {
-            seenMbids.add(mbid);
-            return true;
-        }
-        return false;
-    }
-    let artistSet = seenNames.get(tArtistLower);
-    if (!artistSet) {
-        artistSet = new Set();
-        seenNames.set(tArtistLower, artistSet);
-    }
-    if (!artistSet.has(tNameLower)) {
-        artistSet.add(tNameLower);
-        return true;
-    }
-    return false;
-};
-
-const filterUniqueTracks = (tracks, originalArtist, originalTrack) => {
-    const originalArtistLower = originalArtist.toLowerCase();
-    const originalTrackLower = originalTrack.toLowerCase();
-
-    const uniqueTracks = [];
-    const seenMbids = new Set();
-    const seenNames = new Map();
-
-    for (const t of tracks) {
-        if (t.artist === originalArtist && t.name === originalTrack) {
-            continue;
-        }
-
-        const tArtistLower = t.artist.toLowerCase();
-        const tNameLower = t.name.toLowerCase();
-
-        if (tArtistLower === originalArtistLower && tNameLower === originalTrackLower) {
-            continue;
-        }
-
-        if (isTrackUnique(t, tArtistLower, tNameLower, seenMbids, seenNames)) {
-            uniqueTracks.push(t);
-        }
-    }
-
-    return uniqueTracks;
-};
-
-const fetchAlbumsForTracks = async (uniqueTracks) => {
-    const matchAlbums = new Array(uniqueTracks.length);
-    const concurrency = 2; // Concurrency limit to avoid Last.fm rate limits (5 req/sec)
-    let index = 0;
-
-    const worker = async () => {
-        if (index >= uniqueTracks.length) {
-            return;
-        }
-
-        const currentIndex = index++;
-        const trackMatch = uniqueTracks[currentIndex];
-
-        const cacheKey = trackMatch.mbid ? `track-mbid:${trackMatch.mbid}` : JSON.stringify(['track', trackMatch.artist, trackMatch.name]);
-        const cachedData = albumCache.get(cacheKey);
-
-        if (cachedData !== undefined) {
-            matchAlbums[currentIndex] = cachedData;
-            return worker();
-        }
-
-        try {
-            const params = {};
-            if (trackMatch.mbid) {
-                params.mbid = trackMatch.mbid;
-            } else {
-                params.artist = trackMatch.artist;
-                params.track = trackMatch.name;
-            }
-
-            const data = await makeLastFmRequest('track.getInfo', params);
-            const albumInfo = getAlbumInfoFromTrack(data.track);
-            albumCache.set(cacheKey, albumInfo);
-            matchAlbums[currentIndex] = albumInfo;
-        } catch {
-            console.warn('Match lookup failed');
-            albumCache.set(cacheKey, null);
-            matchAlbums[currentIndex] = null;
-        }
-
-        return worker();
-    };
-
-    const workers = [];
-    for (let i = 0; i < Math.min(concurrency, uniqueTracks.length); i++) {
-        workers.push(worker());
-    }
-
-    await Promise.all(workers);
-    return matchAlbums.filter(album => album !== undefined);
-};
-
-const getSearchTrackAlbums = async (artist, track) => {
-    const cacheKey = JSON.stringify(['search', artist, track]);
-    const cachedData = searchCache.get(cacheKey);
-    if (cachedData !== undefined) {
-        return cachedData;
-    }
-
-    try {
-        const searchData = await makeLastFmRequest('track.search', { track, artist, limit: 5 });
-        const tracks = toArray(searchData?.results?.trackmatches?.track);
-
-        const uniqueTracks = filterUniqueTracks(tracks, artist, track);
-        const albums = await fetchAlbumsForTracks(uniqueTracks);
-        searchCache.set(cacheKey, albums);
-        return albums;
-    } catch {
-        console.warn('Search lookup failed');
-        searchCache.set(cacheKey, []);
-        return [];
-    }
-};
-
 const deduplicateAlbums = (albums) => {
     const uniqueAlbums = [];
     const seen = new Map();
@@ -798,14 +870,32 @@ const deduplicateAlbums = (albums) => {
 };
 
 const lookupTrackAlbums = async (artist, track) => {
-    const directLookupPromise = getDirectTrackAlbum(artist, track);
-    const searchAlbumsPromise = getSearchTrackAlbums(artist, track);
+    const cacheKey = JSON.stringify(['track-albums', artist, track]);
+    const cachedData = searchCache.get(cacheKey);
+    if (cachedData !== undefined) {
+        return cachedData;
+    }
 
-    const [directAlbum, searchAlbums] = await Promise.all([directLookupPromise, searchAlbumsPromise]);
+    let albums = [];
+    try {
+        albums = await searchDeezerTrackAlbums(artist, track);
+    } catch {
+        console.warn('Deezer track lookup failed, falling back to MusicBrainz');
+    }
 
-    const allAlbums = [directAlbum, ...searchAlbums].filter(Boolean);
+    if (albums.length === 0) {
+        try {
+            albums = await searchMusicBrainzTrackAlbums(artist, track);
+        } catch {
+            console.warn('MusicBrainz track lookup failed');
+        }
+    }
 
-    return deduplicateAlbums(allAlbums);
+    if (albums.length > 0) {
+        searchCache.set(cacheKey, albums);
+    }
+
+    return albums;
 };
 
 // --- Routes ---
@@ -842,30 +932,16 @@ app.post('/api/auth', async (req, res) => {
 
     try {
         const sessionData = await makeLastFmRequest('auth.getSession', { token }, { signed: true });
+        const cookieOptions = {
+            ...SESSION_COOKIE_BASE_OPTIONS,
+            maxAge: SESSION_COOKIE_MAX_AGE
+        };
 
-        res.cookie('lastfm_session_key', sessionData.session.key, {
-            httpOnly: true,
-            secure: true,
-            sameSite: 'Strict',
-            signed: true,
-			maxAge: 90 * 24 * 60 * 60 * 1000
-        });
+        res.cookie(SESSION_KEY_COOKIE, sessionData.session.key, cookieOptions);
+        res.cookie(USERNAME_COOKIE, sessionData.session.name, cookieOptions);
 
         const safeSession = { ...sessionData.session };
         delete safeSession.key;
-
-        try {
-            const userData = await makeLastFmRequest('user.getInfo', { user: safeSession.name });
-            if (userData.user?.image) {
-                safeSession.image = userData.user.image;
-            }
-            userCache.set(sessionData.session.key, {
-                name: safeSession.name,
-                image: safeSession.image
-            });
-        } catch {
-            console.warn('Failed to fetch user image');
-        }
 
         res.json({ session: safeSession });
     } catch (error) {
@@ -873,58 +949,32 @@ app.post('/api/auth', async (req, res) => {
     }
 });
 
-app.get('/api/check-auth', async (req, res) => {
-    const sessionKey = req.signedCookies.lastfm_session_key;
+app.get('/api/check-auth', (req, res) => {
+    const sessionKey = req.signedCookies[SESSION_KEY_COOKIE];
+    const username = req.signedCookies[USERNAME_COOKIE];
 
     if (!sessionKey) {
         return res.json({ authenticated: false });
     }
 
-    const cachedUser = userCache.get(sessionKey);
-    if (cachedUser) {
+    if (username) {
         return res.json({
             authenticated: true,
-            user: cachedUser
+            user: { name: username }
         });
     }
 
-    try {
-        const data = await makeLastFmRequest('user.getInfo', { sk: sessionKey }, { signed: true });
-        const user = data.user;
-
-        const userInfo = {
-            name: user.name,
-            image: user.image
-        };
-
-        userCache.set(sessionKey, userInfo);
-
-        res.json({
-            authenticated: true,
-            user: userInfo
-        });
-
-    } catch (error) {
-        const errData = sanitizeError(error);
-        if (errData.responseData && (errData.responseData.error === 4 || errData.responseData.error === 9 || errData.responseData.error === 14)) {
-            userCache.set(sessionKey, null); // Invalidate cache on auth error
-            res.clearCookie('lastfm_session_key', { httpOnly: true, secure: true, sameSite: 'Strict', signed: true });
-        }
-        res.json({ authenticated: false });
-    }
+    // Legacy cookie support for users authenticated before lastfm_username cookie was added
+    return res.json({ authenticated: true });
 });
 
 app.post('/api/logout', (req, res) => {
-    const sessionKey = req.signedCookies.lastfm_session_key;
-    if (sessionKey) {
-        userCache.set(sessionKey, null);
-    }
-    res.clearCookie('lastfm_session_key', { httpOnly: true, secure: true, sameSite: 'Strict', signed: true });
+    clearSessionCookies(res);
     res.json({ message: 'Logged out' });
 });
 
 app.post('/api/scrobble', async (req, res) => {
-    const sessionKey = req.signedCookies.lastfm_session_key;
+    const sessionKey = req.signedCookies[SESSION_KEY_COOKIE];
 
     if (!sessionKey) {
         return res.status(401).json({ error: 'Unauthorized: No session key found' });
@@ -940,6 +990,10 @@ app.post('/api/scrobble', async (req, res) => {
         const data = await makeLastFmRequest('track.scrobble', params, { signed: true, httpMethod: 'POST' });
         return res.json(data);
     } catch (error) {
+        if (isInvalidSessionError(error)) {
+            clearSessionCookies(res);
+            return res.status(401).json({ error: 'Session expired. Please log in again.', sessionExpired: true });
+        }
         handleRouteError(res, error, 'Failed to scrobble track');
     }
 });
@@ -971,49 +1025,101 @@ app.get('/api/search-album', async (req, res) => {
         return res.status(400).json({ error: `Invalid query parameter: must be a string under ${MAX_STRING_LENGTH} characters` });
     }
 
-    if (query === undefined || query === '') {
+    if (query === undefined || query.trim() === '') {
         return res.status(400).json({ error: 'Missing query parameter' });
     }
 
-    const cachedData = albumSearchCache.get(query);
+    const normalizedQuery = query.trim();
+    const cachedData = albumSearchCache.get(normalizedQuery);
     if (cachedData !== undefined) {
         return res.json(cachedData);
     }
 
     try {
-        const data = await makeLastFmRequest('album.search', { album: query });
-        albumSearchCache.set(query, data);
-        return res.json(data);
+        let albums = [];
+        try {
+            albums = await searchDeezerAlbums(normalizedQuery);
+        } catch {
+            console.warn('Deezer album search failed, falling back to MusicBrainz');
+        }
+
+        if (albums.length === 0) {
+            albums = await searchMusicBrainzAlbums(normalizedQuery);
+        }
+
+        const responseData = {
+            results: {
+                albummatches: {
+                    album: albums
+                }
+            }
+        };
+
+        if (albums.length > 0) {
+            albumSearchCache.set(normalizedQuery, responseData);
+        }
+        return res.json(responseData);
     } catch (error) {
         handleRouteError(res, error, 'Failed to search for albums');
     }
 });
 
-app.get('/api/get-album-info', async (req, res) => {
-    const { artist, album, mbid } = req.query;
+const resolveAlbumInfo = async (artist, album, mbid, id) => {
+    let data = null;
 
-    const validation = validateAlbumInfoParams(artist, album, mbid);
+    if (id) {
+        try {
+            data = await getDeezerAlbumById(id);
+        } catch {
+            console.warn('Deezer album lookup by ID failed');
+        }
+        if (!data && artist && album) {
+            data = await getMusicBrainzAlbumInfo(artist, album, mbid);
+        }
+        return data;
+    }
+
+    if (artist && album) {
+        try {
+            data = await getDeezerAlbumByArtistAndName(artist, album);
+        } catch {
+            console.warn('Deezer album lookup failed, falling back to MusicBrainz');
+        }
+        if (!data) {
+            data = await getMusicBrainzAlbumInfo(artist, album, mbid);
+        }
+        return data;
+    }
+
+    if (mbid) {
+        return await getMusicBrainzAlbumInfo(artist, album, mbid);
+    }
+
+    return null;
+};
+
+app.get('/api/get-album-info', async (req, res) => {
+    const { artist, album, mbid, id } = req.query;
+
+    const validation = validateAlbumInfoParams(artist, album, mbid, id);
     if (validation.error) {
         return res.status(400).json({ error: validation.error });
     }
 
     try {
-        const cacheKey = mbid ? `mbid:${mbid}` : JSON.stringify(['album', artist, album]);
+        const cacheKey = id
+            ? `deezer:${id}`
+            : (mbid ? `mbid:${mbid}` : JSON.stringify(['album', artist, album]));
         const cachedData = albumCache.get(cacheKey);
 
         if (cachedData) {
             return res.json(cachedData);
         }
 
-        const params = {};
-        if (mbid) {
-            params.mbid = mbid;
-        } else {
-            params.artist = artist;
-            params.album = album;
+        const data = await resolveAlbumInfo(artist, album, mbid, id);
+        if (!data?.album) {
+            return res.status(404).json({ error: 'Album not found' });
         }
-
-        const data = await makeLastFmRequest('album.getInfo', params);
 
         await enrichAlbumWithMusicBrainzFallback(data, artist, album, mbid);
 
@@ -1026,7 +1132,7 @@ app.get('/api/get-album-info', async (req, res) => {
 
 app.post('/api/scrobble-batch', async (req, res) => {
     const { tracks } = req.body;
-    const sessionKey = req.signedCookies.lastfm_session_key;
+    const sessionKey = req.signedCookies[SESSION_KEY_COOKIE];
 
     if (!sessionKey) {
         return res.status(401).json({ error: 'Unauthorized: No session key found' });
@@ -1042,33 +1148,11 @@ app.post('/api/scrobble-batch', async (req, res) => {
         const data = await makeLastFmRequest('track.scrobble', params, { signed: true, httpMethod: 'POST' });
         return res.json(data);
     } catch (error) {
+        if (isInvalidSessionError(error)) {
+            clearSessionCookies(res);
+            return res.status(401).json({ error: 'Session expired. Please log in again.', sessionExpired: true });
+        }
         handleRouteError(res, error, 'Failed to scrobble batch');
-    }
-});
-
-app.get('/api/get-recent-tracks', async (req, res) => {
-    let { user, limit = 50, page = 1 } = req.query;
-
-    if (!ensureString(user)) {
-        return res.status(400).json({ error: `Invalid parameter: user must be a string under ${MAX_STRING_LENGTH} characters` });
-    }
-
-    if (user === undefined || user === '') {
-        return res.status(400).json({ error: 'Missing required parameter: user' });
-    }
-
-    limit = Number.parseInt(limit, 10);
-    if (Number.isNaN(limit) || limit < 1) limit = 50;
-    if (limit > 200) limit = 200;
-
-    page = Number.parseInt(page, 10);
-    if (Number.isNaN(page) || page < 1) page = 1;
-
-    try {
-        const data = await makeLastFmRequest('user.getRecentTracks', { user, limit, page });
-        return res.json(data);
-    } catch (error) {
-        handleRouteError(res, error, 'Failed to get recent tracks');
     }
 });
 
