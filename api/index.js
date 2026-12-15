@@ -845,6 +845,96 @@ const enrichAlbumWithMusicBrainzFallback = async (data, artist, album, mbid) => 
     }
 };
 
+const validateTrackDataTypes = (artist, track, album, albumArtist, indexStr) => {
+    if (!ensureString(artist) || !ensureString(track)) {
+        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
+    }
+    if (album && !ensureString(album)) {
+        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
+    }
+    if (albumArtist && !ensureString(albumArtist)) {
+        return { isValid: false, error: `Invalid data types${indexStr}: artist, track, album, and albumArtist must be strings under ${MAX_STRING_LENGTH} characters` };
+    }
+    return { isValid: true };
+};
+
+const validateTrackData = (trackData, index) => {
+    const indexStr = index === undefined ? '' : ` at index ${index}`;
+
+    if (trackData === null || trackData === undefined || typeof trackData !== 'object') {
+        return { isValid: false, error: `Invalid track data${indexStr}` };
+    }
+
+    const { artist, track, timestamp, album, albumArtist } = trackData;
+
+    if (!artist || !track || !timestamp) {
+        return { isValid: false, error: `Missing required fields${indexStr} (artist, track, timestamp)` };
+    }
+
+    const typeValidation = validateTrackDataTypes(artist, track, album, albumArtist, indexStr);
+    if (!typeValidation.isValid) return typeValidation;
+
+    if (typeof timestamp !== 'number' || !Number.isInteger(timestamp)) {
+        return { isValid: false, error: `Invalid data type${indexStr}: timestamp must be an integer` };
+    }
+
+    return { isValid: true };
+};
+
+const validateScrobbleTrack = (trackData) => validateTrackData(trackData);
+
+const validateBatchScrobbleTracks = (tracks) => {
+    if (!tracks || !Array.isArray(tracks) || tracks.length === 0) {
+        return { isValid: false, error: 'Missing tracks array' };
+    }
+
+    if (tracks.length > 50) {
+        return { isValid: false, error: 'Batch limit exceeded: Max 50 tracks per request' };
+    }
+
+    for (let i = 0; i < tracks.length; i++) {
+        const validation = validateTrackData(tracks[i], i);
+        if (!validation.isValid) {
+            return validation;
+        }
+    }
+
+    return { isValid: true };
+};
+
+const formatScrobbleParams = (trackData, sessionKey) => {
+    const params = {
+        artist: trackData.artist,
+        track: trackData.track,
+        timestamp: trackData.timestamp,
+        sk: sessionKey
+    };
+
+    if (trackData.album) params.album = trackData.album;
+    if (trackData.albumArtist) params.albumArtist = trackData.albumArtist;
+
+    return params;
+};
+
+const formatBatchScrobbleParams = (tracks, sessionKey) => {
+    const params = { sk: sessionKey };
+
+    tracks.forEach((trackData, index) => {
+        params[`artist[${index}]`] = trackData.artist;
+        params[`track[${index}]`] = trackData.track;
+        params[`timestamp[${index}]`] = trackData.timestamp;
+
+        if (trackData.album) {
+            params[`album[${index}]`] = trackData.album;
+        }
+        if (trackData.albumArtist) {
+            params[`albumArtist[${index}]`] = trackData.albumArtist;
+        }
+    });
+
+    return params;
+};
+
 const deduplicateAlbums = (albums) => {
     const uniqueAlbums = [];
     const seen = new Map();
@@ -1098,6 +1188,12 @@ const resolveAlbumInfo = async (artist, album, mbid, id) => {
     return null;
 };
 
+const getAlbumCacheKey = (artist, album, mbid, id) => {
+    if (id) return `deezer:${id}`;
+    if (mbid) return `mbid:${mbid}`;
+    return JSON.stringify(['album', artist, album]);
+};
+
 app.get('/api/get-album-info', async (req, res) => {
     const { artist, album, mbid, id } = req.query;
 
@@ -1107,9 +1203,7 @@ app.get('/api/get-album-info', async (req, res) => {
     }
 
     try {
-        const cacheKey = id
-            ? `deezer:${id}`
-            : (mbid ? `mbid:${mbid}` : JSON.stringify(['album', artist, album]));
+        const cacheKey = getAlbumCacheKey(artist, album, mbid, id);
         const cachedData = albumCache.get(cacheKey);
 
         if (cachedData) {

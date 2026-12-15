@@ -768,10 +768,19 @@ async function performAlbumSearch() {
 }
 
 albumSearchBtn.addEventListener('click', performAlbumSearch);
+
+let lastCompositionEndAt = null;
+albumSearchInput.addEventListener('compositionend', (e) => {
+    lastCompositionEndAt = e.timeStamp;
+});
+
 albumSearchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
         e.preventDefault();
-        if (e.isComposing || e.keyCode === 229) {
+        if (e.isComposing) {
+            return;
+        }
+        if (lastCompositionEndAt !== null && Math.abs(e.timeStamp - lastCompositionEndAt) < 50) {
             return;
         }
         void performAlbumSearch();
