@@ -23,12 +23,6 @@ const ALLOWED_ITUNES_IMAGE_HOSTS = new Set([
 const NUMERIC_ID_REGEX = /^\d{1,15}$/;
 const SESSION_KEY_COOKIE = 'lastfm_session_key';
 const USERNAME_COOKIE = 'lastfm_username';
-const SESSION_COOKIE_BASE_OPTIONS = {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'Strict',
-    signed: true
-};
 const SESSION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60 * 1000;
 const CACHE_SIZE_LIMIT = 500;
 const MAX_STRING_LENGTH = 500;
@@ -275,8 +269,8 @@ const searchCache = new SimpleLRUCache(CACHE_SIZE_LIMIT);
 // --- Helper Functions ---
 
 const clearSessionCookies = (res) => {
-    res.clearCookie(SESSION_KEY_COOKIE, SESSION_COOKIE_BASE_OPTIONS);
-    res.clearCookie(USERNAME_COOKIE, SESSION_COOKIE_BASE_OPTIONS);
+    res.clearCookie(SESSION_KEY_COOKIE, { httpOnly: true, secure: true, sameSite: 'Strict', signed: true });
+    res.clearCookie(USERNAME_COOKIE, { httpOnly: true, secure: true, sameSite: 'Strict', signed: true });
 };
 
 const isInvalidSessionError = (error) => error?.response?.data?.error === 9;
@@ -308,7 +302,7 @@ const escapeLucene = (str) => {
     return str.replaceAll(LUCENE_ESCAPE_REGEX, String.raw`\$1`);
 };
 
-const ITUNES_ARTWORK_SIZE_REGEX = /\d+x\d+bb/;
+const ITUNES_ARTWORK_SIZE_REGEX = /\b\d{1,4}x\d{1,4}bb\b/;
 
 const normalizeItunesArtworkUrl = (url) => {
     if (typeof url !== 'string' || !url) return null;
@@ -1029,13 +1023,21 @@ app.post('/api/auth', async (req, res) => {
 
     try {
         const sessionData = await makeLastFmRequest('auth.getSession', { token }, { signed: true });
-        const cookieOptions = {
-            ...SESSION_COOKIE_BASE_OPTIONS,
-            maxAge: SESSION_COOKIE_MAX_AGE
-        };
 
-        res.cookie(SESSION_KEY_COOKIE, sessionData.session.key, cookieOptions);
-        res.cookie(USERNAME_COOKIE, sessionData.session.name, cookieOptions);
+        res.cookie(SESSION_KEY_COOKIE, sessionData.session.key, {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'Strict',
+            signed: true,
+            maxAge: SESSION_COOKIE_MAX_AGE
+        });
+        res.cookie(USERNAME_COOKIE, sessionData.session.name, {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'Strict',
+            signed: true,
+            maxAge: SESSION_COOKIE_MAX_AGE
+        });
 
         const safeSession = { ...sessionData.session };
         delete safeSession.key;
