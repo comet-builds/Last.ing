@@ -306,13 +306,19 @@ const sanitizeDeezerTerm = (str) => {
     return str.replaceAll(/["\r\n]/g, ' ').trim();
 };
 
-const isAllowedDeezerImageUrl = (url) => {
-    if (typeof url !== 'string' || !url) return false;
+const DEEZER_CANONICAL_IMAGE_HOST = 'e-cdns-images.dzcdn.net';
+
+const normalizeDeezerImageUrl = (url) => {
+    if (typeof url !== 'string' || !url) return null;
     try {
         const parsed = new URL(url);
-        return parsed.protocol === 'https:' && ALLOWED_DEEZER_IMAGE_HOSTS.has(parsed.hostname);
+        if (parsed.protocol !== 'https:' || !ALLOWED_DEEZER_IMAGE_HOSTS.has(parsed.hostname)) {
+            return null;
+        }
+        parsed.hostname = DEEZER_CANONICAL_IMAGE_HOST;
+        return parsed.href;
     } catch {
-        return false;
+        return null;
     }
 };
 
@@ -324,9 +330,14 @@ const buildDeezerImages = (albumObj) => {
         ['extralarge', albumObj?.cover_xl]
     ];
 
-    return entries
-        .filter(([, url]) => isAllowedDeezerImageUrl(url))
-        .map(([size, url]) => ({ size, '#text': url }));
+    const images = [];
+    for (const [size, rawUrl] of entries) {
+        const url = normalizeDeezerImageUrl(rawUrl);
+        if (url) {
+            images.push({ size, '#text': url });
+        }
+    }
+    return images;
 };
 
 const fetchDeezerJson = async (path, params = {}) => {
