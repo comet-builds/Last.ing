@@ -227,7 +227,10 @@ input:focus {
 }
 
 .btn {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     padding: 12px 24px;
     border-radius: var(--border-radius);
     border: none;
@@ -236,6 +239,21 @@ input:focus {
     font-weight: 500;
     transition: background-color 0.2s;
     width: 100%;
+}
+
+.icon,
+svg.album-cover,
+svg.selected-album-cover {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.icon {
+    display: inline-block;
+    flex-shrink: 0;
 }
 
 .primary {
@@ -267,6 +285,7 @@ input:focus {
     padding: 4px 8px;
     width: auto;
     font-size: 0.9rem;
+    gap: 6px;
 }
 
 .text-btn:hover {
@@ -354,6 +373,10 @@ footer a:hover {
 }
 
 .toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     flex: 1;
     background: none;
     border: none;
@@ -395,6 +418,7 @@ footer a:hover {
     align-items: center;
     justify-content: center;
     padding: 8px;
+    min-width: 44px;
 }
 
 .secondary.listen-active,
@@ -524,6 +548,19 @@ a.track-name {
     border-radius: var(--border-radius);
     background-color: #333;
     flex-shrink: 0;
+}
+
+svg.album-cover,
+svg.selected-album-cover {
+    display: block;
+    background-color: #333;
+    color: var(--text-secondary);
+    padding: 20px;
+    stroke-width: 1.5;
+}
+
+svg.album-cover {
+    height: auto;
 }
 
 .selected-album-info {
@@ -784,7 +821,6 @@ a.track-name:hover {
 .pin-btn svg {
     width: 16px;
     height: 16px;
-    fill: currentColor;
 }
 
 .spinner-container {

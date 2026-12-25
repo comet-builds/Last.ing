@@ -5,8 +5,8 @@ const CONFIG = {
     }
 };
 
-const EDIT_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon"><use href="assets/icons/sprite.svg#icon-edit"/></svg>`;
-const DONE_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon"><use href="assets/icons/sprite.svg#icon-check"/></svg>`;
+const EDIT_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-square-pen"/></svg>`;
+const DONE_ICON_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-check"/></svg>`;
 
 const authSection = document.getElementById('auth-section');
 const scrobbleSection = document.getElementById('scrobble-section');
@@ -367,12 +367,18 @@ function createFallbackSvg(el) {
     if (el.tagName.toLowerCase() === 'svg') return el;
 
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("class", el.className);
     if (el.id) svg.setAttribute("id", el.id);
-    if (el.alt) svg.setAttribute("aria-label", el.alt);
+    if (el.alt) {
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", el.alt);
+    } else {
+        svg.setAttribute("aria-hidden", "true");
+    }
 
     const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-    use.setAttribute("href", "assets/icons/sprite.svg#icon-laser-disc");
+    use.setAttribute("href", "assets/icons/sprite.svg#icon-disc-3");
     svg.appendChild(use);
 
     if (el.parentNode) {
@@ -887,6 +893,7 @@ function toggleVerificationView(show) {
         if (editAlbumBtn) {
             editAlbumBtn.innerHTML = EDIT_ICON_SVG;
             editAlbumBtn.title = "Edit Album Details";
+            editAlbumBtn.setAttribute('aria-label', "Edit Album Details");
         }
     }
 }
@@ -1143,6 +1150,7 @@ if (editAlbumBtn) {
 
                 editAlbumBtn.innerHTML = EDIT_ICON_SVG;
                 editAlbumBtn.title = "Edit Album Details";
+                editAlbumBtn.setAttribute('aria-label', "Edit Album Details");
             } else {
                 // Enter Edit Mode
                 albumViewMode.classList.add('hidden');
@@ -1151,6 +1159,7 @@ if (editAlbumBtn) {
 
                 editAlbumBtn.innerHTML = DONE_ICON_SVG;
                 editAlbumBtn.title = "Save Changes";
+                editAlbumBtn.setAttribute('aria-label', "Save Changes");
             }
         }
     });

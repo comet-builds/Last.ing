@@ -20,7 +20,7 @@
     <meta name="twitter:description" content="A minimalist manual scrobbler for Last.fm">
     <meta name="twitter:image" content="https://i.imgur.com/XXR86GF.png">
 
-    <link rel="stylesheet" href="style.css" integrity="sha512-dYNd9BidSZhmqwn/QswZSb1II/7RGZIOfD4ER0kA8RKjGUP67CMysP3udJN6kgxCcfF+UbS6nMWXc9RUC3/nZQ==">
+    <link rel="stylesheet" href="style.css" integrity="sha512-plSh5I0asaDCsDowuouZAcCjqT9AoKFm7TX4CZuqvf6HJkbaWlHC2kkuluwelUSZ5ye3HwXwcr2FrJgZ4flTHw==">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg">
     <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/icon-180.png">
@@ -43,7 +43,7 @@
                 <div id="header-user-info" class="header-right hidden">
                     <a id="username-display" href="#" target="_blank" rel="noopener noreferrer">...</a>
                     <button id="logout-btn" class="btn text-btn" aria-label="Logout">
-                        <svg width="20" height="20" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-logout"></use></svg>
+                        <svg viewBox="0 0 24 24" width="20" height="20" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-log-out"></use></svg>
                     </button>
                 </div>
             </header>
@@ -56,13 +56,22 @@
 
             <section id="auth-section" class="hidden">
                 <p>Connect your Last.fm account to start scrobbling manually.</p>
-                <button id="login-btn" class="btn primary">Login with Last.fm</button>
+                <button id="login-btn" class="btn primary">
+                    <svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-log-in"></use></svg>
+                    Login with Last.fm
+                </button>
             </section>
 
             <section id="scrobble-section" class="hidden">
                 <div class="mode-toggle">
-                    <button id="mode-track" class="toggle-btn active">Track</button>
-                    <button id="mode-album" class="toggle-btn">Album</button>
+                    <button id="mode-track" class="toggle-btn active">
+                        <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-music"></use></svg>
+                        Track
+                    </button>
+                    <button id="mode-album" class="toggle-btn">
+                        <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-disc-3"></use></svg>
+                        Album
+                    </button>
                 </div>
 
                 <form id="scrobble-form">
@@ -71,7 +80,7 @@
                         <div class="input-wrapper">
                             <input type="text" id="artist" name="artist" required placeholder="e.g. Pink Floyd">
                             <button type="button" id="pin-artist" class="pin-btn" aria-label="Pin Artist">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
+                                <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
                             </button>
                         </div>
                     </div>
@@ -82,11 +91,11 @@
                             <div class="input-wrapper flex-1">
                                 <input type="text" id="track" name="track" required placeholder="e.g. Time">
                                 <button type="button" id="pin-track" class="pin-btn" aria-label="Pin Track">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
+                                    <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
                                 </button>
                             </div>
                             <button type="button" id="listen-btn" class="btn secondary small-btn icon-btn" title="Identify from Microphone" aria-label="Listen">
-                                <svg width="16" height="16" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-mic"></use></svg>
+                                <svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-mic"></use></svg>
                             </button>
                         </div>
                     </div>
@@ -97,7 +106,7 @@
                             <div class="input-wrapper flex-1">
                                 <input type="text" id="album" name="album" placeholder="e.g. The Dark Side of the Moon">
                                 <button type="button" id="pin-album" class="pin-btn" aria-label="Pin Album">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
+                                    <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
                                 </button>
                             </div>
                             <button type="button" id="find-album-btn" class="btn secondary small-btn" title="Find Suitable Albums">Find</button>
@@ -111,7 +120,7 @@
                             <div class="input-wrapper flex-1">
                                 <input type="text" id="album-artist" name="album-artist" placeholder="e.g. Pink Floyd">
                                 <button type="button" id="pin-album-artist" class="pin-btn" aria-label="Pin Album Artist">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
+                                    <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-pin"></use></svg>
                                 </button>
                             </div>
                             <button type="button" id="va-btn" class="btn secondary small-btn" title="Set to Various Artists">VA</button>
@@ -136,18 +145,24 @@
                             <label for="album-search-input">Artist or Album</label>
                             <div class="search-box">
                                 <input type="text" id="album-search-input" placeholder="e.g. The Wall">
-                                <button id="album-search-btn" class="btn secondary">Search</button>
+                                <button id="album-search-btn" class="btn secondary">
+                                    <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-search"></use></svg>
+                                    Search
+                                </button>
                             </div>
                         </div>
                         <div id="album-results" class="results-grid"></div>
                     </div>
 
                     <div id="album-verification-view" class="hidden">
-                        <button id="back-to-search" class="btn text-btn">&larr; Back to Search</button>
+                        <button id="back-to-search" class="btn text-btn">
+                            <svg viewBox="0 0 24 24" width="16" height="16" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-arrow-left"></use></svg>
+                            Back to Search
+                        </button>
                         <div class="selected-album-header">
                             <div class="header-actions">
-                                <button id="edit-album-btn" class="btn text-btn edit-btn" title="Edit Album Details">
-                                    <svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-edit"></use></svg>
+                                <button id="edit-album-btn" class="btn text-btn edit-btn" title="Edit Album Details" aria-label="Edit Album Details">
+                                    <svg viewBox="0 0 24 24" width="18" height="18" class="icon" aria-hidden="true"><use href="assets/icons/sprite.svg#icon-square-pen"></use></svg>
                                 </button>
                             </div>
                             <div class="selected-album-info">
@@ -197,6 +212,6 @@
         <div class="spinner"></div>
     </div>
 
-    <script type="module" src="app.js" integrity="sha512-DMGKPArj71LKIf0ZyzzHHfAb0sYUU/oozXQfsyY7eKxo9eaCiRlkW5V3t3CMNGgswBtXBsyx4EaKLZwt6Ds9Tg=="></script>
+    <script type="module" src="app.js" integrity="sha512-ApqW4CrJdUW0AMt0z64Ieplt7c+dYQQHA26jnu5Ms0CAYyRPcBz4Ys1ZgbmiexTMAvm/NpbdgFt1xZytr2XyrQ=="></script>
 </body>
 </html>
