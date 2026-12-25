@@ -1,4 +1,4 @@
-const CACHE_NAME = 'last-ing-cache-v11';
+const CACHE_NAME = 'last-ing-cache-v12';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

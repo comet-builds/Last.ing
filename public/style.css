@@ -333,20 +333,18 @@ svg.selected-album-cover {
 footer {
     width: 100%;
     background-color: var(--card-bg);
-    padding: 1rem;
+    padding: 0.75rem 1rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
     text-align: center;
     margin-top: auto;
-    font-size: 0.9rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
     color: var(--text-secondary);
     box-shadow: 0 -2px 8px rgba(0,0,0,0.3);
 }
 
-footer p {
-    margin-bottom: 0.2rem;
-}
-
-footer p:last-child {
-    margin-bottom: 0;
+footer p:not(:last-child) {
+    margin-bottom: 0.15rem;
 }
 
 footer a {
@@ -779,19 +777,10 @@ a.track-name:hover {
 }
 
 @media (max-width: 480px) {
-    .header-content {
-        height: 3.5rem;
-    }
-
     .container {
-        padding: 1.15rem;
-        margin-top: 0.75rem;
-        margin-bottom: 0.75rem;
-    }
-
-    footer {
-        padding: 0.75rem 1rem;
-        font-size: 0.85rem;
+        padding: 1.25rem;
+        margin-top: 1rem;
+        margin-bottom: 1rem;
     }
 }
 
